@@ -1,0 +1,27 @@
+# Runtime logs
+logs/*.log
+logs/*.txt
+
+# Backups & exported manifests
+*.bak
+portable-toolchains-manifest-*.json
+
+# Temporary downloads
+*.zip
+*.part
+
+# mdBook artifacts
+book/
+mermaid.min.js
+mermaid-init.js
+
+# Local notes, secrets & OS clutter
+HANDOFF.md
+.opencode/
+.env
+.env.*
+plan.txt
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/

@@ -1,0 +1,217 @@
+name: Release Packaging
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag / version label (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0-test"
+        type: string
+      dry_run:
+        description: "Build & verify ZIP artifact only (do not publish a GitHub Release)"
+        required: false
+        default: true
+        type: boolean
+      notes_file:
+        description: "Optional path to a pre-authored release notes Markdown file"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    name: Package Runtime ZIP & Publish Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine release metadata & previous tag
+        id: meta
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+            $Tag    = $env:GITHUB_REF_NAME
+            $DryRun = "false"
+          } else {
+            $Tag    = "${{ inputs.tag }}".Trim()
+            $DryRun = "${{ inputs.dry_run }}".ToLowerInvariant()
+          }
+          if ([string]::IsNullOrWhiteSpace($Tag)) { throw "Release tag cannot be empty." }
+
+          $SafeTag      = ($Tag -replace '[^a-zA-Z0-9._-]', '-')
+          $IsPrerelease = if ($SafeTag -match '-') { "true" } else { "false" }
+          $ZipName      = "portable-toolchain-manager-$SafeTag.zip"
+          $ShaName      = "$ZipName.sha256"
+          $IsoDate      = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+
+          $AllTags = @(git tag --sort=-v:refname 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne $SafeTag })
+          $PrevTag = if ($AllTags.Count -gt 0) { $AllTags[0].Trim() } else { "" }
+
+          "tag=$SafeTag"             | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prev_tag=$PrevTag"        | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "iso_date=$IsoDate"        | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "dry_run=$DryRun"          | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$IsPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=$ZipName"        | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha_name=$ShaName"        | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Pre-release validation (syntax & required runtime files)
+        id: validate
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          foreach ($Req in @("README.txt", "PortableToolchainManager.bat", "config", "profiles", "src")) {
+            if (-not (Test-Path -LiteralPath $Req)) { throw "Required runtime path missing: $Req" }
+          }
+
+          $AllPs1 = Get-ChildItem -Path ".\src" -Filter "*.ps1" -Recurse -File
+          if ($AllPs1.Count -eq 0) { throw "No PowerShell scripts found under src\." }
+
+          foreach ($File in $AllPs1) {
+            $Tokens = $null; $Errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$Tokens, [ref]$Errors)
+            if ($Errors.Count -gt 0) { throw "Syntax error in $($File.FullName): $($Errors[0].Message)" }
+          }
+
+          "script_count=$($AllPs1.Count)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Stage clean runtime files & create release ZIP
+        id: pack
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $StageDir = Join-Path $env:RUNNER_TEMP "stage-portable-toolchain-manager"
+          $DistDir  = Join-Path $env:RUNNER_TEMP "dist"
+          if (Test-Path $StageDir) { Remove-Item -Path $StageDir -Recurse -Force }
+          if (Test-Path $DistDir)  { Remove-Item -Path $DistDir  -Recurse -Force }
+          New-Item -ItemType Directory -Path $StageDir, $DistDir -Force | Out-Null
+
+          Copy-Item -LiteralPath "README.txt", "PortableToolchainManager.bat" -Destination $StageDir -Force
+          Copy-Item -LiteralPath "config", "profiles", "src" -Destination $StageDir -Recurse -Force
+
+          $StagedFiles = Get-ChildItem -Path $StageDir -Recurse -File
+          foreach ($F in $StagedFiles) {
+            $Rel = $F.FullName.Substring($StageDir.Length + 1)
+            if ($Rel -match '(?i)\.md$' -or $Rel -match '(?i)^(\.git|\.github|docs|logs|tests)(\\|$)' -or $Rel -ieq 'plan.txt') {
+              throw "Forbidden non-runtime file leaked into release stage: $Rel"
+            }
+          }
+
+          $ZipName = "${{ steps.meta.outputs.zip_name }}"
+          $ShaName = "${{ steps.meta.outputs.sha_name }}"
+          $ZipPath = Join-Path $DistDir $ZipName
+          $ShaPath = Join-Path $DistDir $ShaName
+
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $Hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$Hash  $ZipName" | Set-Content -LiteralPath $ShaPath -Encoding ASCII
+
+          "dist_dir=$DistDir"                  | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_path=$ZipPath"                  | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha_path=$ShaPath"                  | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha256=$Hash"                       | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "staged_count=$($StagedFiles.Count)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Generate org-standard release notes
+        id: notes
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $Tag          = "${{ steps.meta.outputs.tag }}"
+          $CleanVer     = $Tag.TrimStart('v')
+          $PrevTag      = "${{ steps.meta.outputs.prev_tag }}"
+          $IsoDate      = "${{ steps.meta.outputs.iso_date }}"
+          $ZipName      = "${{ steps.meta.outputs.zip_name }}"
+          $Hash         = "${{ steps.pack.outputs.sha256 }}"
+          $ScriptCount  = "${{ steps.validate.outputs.script_count }}"
+          $StagedCount  = "${{ steps.pack.outputs.staged_count }}"
+          $RepoUrl      = "https://github.com/$($env:GITHUB_REPOSITORY)"
+          $CustomNotes  = "${{ inputs.notes_file }}".Trim()
+          $OutNotesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+
+          if (-not [string]::IsNullOrWhiteSpace($CustomNotes) -and (Test-Path -LiteralPath $CustomNotes -PathType Leaf)) {
+            Copy-Item -LiteralPath $CustomNotes -Destination $OutNotesFile -Force
+          } else {
+            $ChangelogBody = ""
+            if (Test-Path -LiteralPath ".\CHANGELOG.md" -PathType Leaf) {
+              $RawCl  = Get-Content -LiteralPath ".\CHANGELOG.md" -Raw -Encoding UTF8
+              $EscVer = [regex]::Escape($CleanVer)
+              $Match  = [regex]::Match($RawCl, "(?ms)^##\s+\[v?$EscVer\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)")
+              if (-not $Match.Success) {
+                $Match = [regex]::Match($RawCl, "(?ms)^##\s+\[Unreleased\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)")
+              }
+              if ($Match.Success) { $ChangelogBody = $Match.Groups[1].Value.Trim() }
+            }
+
+            $PrevDisplay = if (-not [string]::IsNullOrWhiteSpace($PrevTag)) { "``$PrevTag``" } else { "Initial release" }
+            $CompareUrl  = if (-not [string]::IsNullOrWhiteSpace($PrevTag)) { "$RepoUrl/compare/$PrevTag...$Tag" } else { "$RepoUrl/commits/$Tag" }
+
+            $Body = @(
+              "# Portable Toolchain Manager $Tag",
+              "",
+              "> Unified Windows PowerShell 7.x TUI & headless CLI for 38+ pure-ZIP portable developer toolchains, IDEs, and SDKs.",
+              "",
+              "| Field | Value |",
+              "|---|---|",
+              "| Version | ``$Tag`` |",
+              "| Released | ``$IsoDate`` |",
+              "| Previous version | $PrevDisplay |",
+              "| Archive | ``$ZipName`` ($StagedCount runtime files; $ScriptCount PS7 scripts) |",
+              "| SHA-256 | ``$Hash`` |",
+              "| Comparison | $CompareUrl |",
+              "",
+              $ChangelogBody
+            ) -join "`n"
+            $Body | Set-Content -LiteralPath $OutNotesFile -Encoding UTF8
+          }
+
+          "notes_path=$OutNotesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Upload packaged build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-toolchain-manager-${{ steps.meta.outputs.tag }}
+          path: |
+            ${{ steps.pack.outputs.zip_path }}
+            ${{ steps.pack.outputs.sha_path }}
+            ${{ steps.notes.outputs.notes_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ steps.meta.outputs.dry_run != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag        = "${{ steps.meta.outputs.tag }}"
+          $ZipPath    = "${{ steps.pack.outputs.zip_path }}"
+          $ShaPath    = "${{ steps.pack.outputs.sha_path }}"
+          $NotesFile  = "${{ steps.notes.outputs.notes_path }}"
+          $Prerelease = "${{ steps.meta.outputs.prerelease }}" -eq "true"
+
+          $null = gh release view $Tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $Tag $ZipPath $ShaPath --clobber
+            gh release edit $Tag --notes-file $NotesFile
+          } else {
+            $ArgsList = @("release", "create", $Tag, $ZipPath, $ShaPath, "--title", "Portable Toolchain Manager $Tag", "--notes-file", $NotesFile)
+            if ($Prerelease) { $ArgsList += "--prerelease" }
+            & gh @ArgsList
+          }

@@ -1,0 +1,57 @@
+name: Upstream Pure-ZIP Endpoint Health Check
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-endpoints
+  cancel-in-progress: true
+
+jobs:
+  verify-endpoints:
+    name: Verify All Built-In Portable .zip Toolchain Endpoints
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify every catalog toolchain resolves to a pure portable .zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          . ".\src\event\progress.ps1"
+          . ".\src\event\logger.ps1"
+          . ".\src\utility\filesystem.ps1"
+          . ".\src\core\config.ps1"
+          . ".\src\core\resolvers.ps1"
+          . ".\src\core\catalog.ps1"
+          . ".\src\core\lifecycle.ps1"
+
+          $All      = Get-PtmAllToolchains
+          $Failures = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($tc in $All) {
+            try {
+              $rel = Resolve-ToolchainZip -Toolchain $tc -Arch "x64"
+              if ($rel.AssetName -notmatch '\.zip$') { throw "Non-ZIP asset: $($rel.AssetName)" }
+              Write-Host ("[OK]   {0,-16} -> {1} (v{2})" -f $tc.Id, $rel.AssetName, $rel.Version)
+            } catch {
+              $Failures.Add("$($tc.Id): $_")
+              Write-Host ("[FAIL] {0,-16} -> $_" -f $tc.Id) -ForegroundColor Red
+            }
+          }
+
+          if ($Failures.Count -gt 0) {
+            throw ("Upstream endpoint check failed for $($Failures.Count) toolchain(s):`n" + ($Failures -join "`n"))
+          }
+          Write-Host "[PASS] Verified all $($All.Count) built-in portable .zip endpoints."

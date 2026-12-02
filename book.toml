@@ -1,0 +1,26 @@
+[book]
+title = "Portable Toolchain Manager"
+authors = ["HELIX-Origin-Dev"]
+description = "Documentation for the unified PowerShell 7.x Portable Toolchain Manager for Windows."
+src = "docs"
+language = "en"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "navy"
+site-url = "https://portable-toolchain-manager.helix-origin.club/"
+cname = "portable-toolchain-manager.helix-origin.club"
+git-repository-url = "https://github.com/HELIX-Origin-Dev/portable-toolchain-manager"
+edit-url-template = "https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/edit/main/{path}"
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+additional-css = ["docs/css/custom.css"]
+
+[output.html.search]
+enable = true

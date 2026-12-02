@@ -1,0 +1,104 @@
+name: CI Validation & Tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: PowerShell 7 Syntax, Lint, Pester 5 & Docs
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify PowerShell 7 syntax & #Requires directives
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $AllPs1 = Get-ChildItem -Path ".\src" -Filter "*.ps1" -Recurse -File | Sort-Object FullName
+          if ($AllPs1.Count -lt 15) {
+            throw "Expected at least 15 .ps1 scripts under src\, found $($AllPs1.Count)."
+          }
+
+          foreach ($File in $AllPs1) {
+            $Tokens = $null; $Errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$Tokens, [ref]$Errors)
+            if ($Errors.Count -gt 0) {
+              $Msg = ($Errors | ForEach-Object { "L$($_.Extent.StartLineNumber): $($_.Message)" }) -join "; "
+              throw "Syntax error in $($File.FullName): $Msg"
+            }
+            Write-Host "[PASS] Syntax valid: $($File.FullName)"
+          }
+
+          $First = (Get-Content -LiteralPath "src\menu.ps1" -TotalCount 1).Trim()
+          if ($First -ne "#Requires -Version 7.0") {
+            throw "src\menu.ps1 must start with '#Requires -Version 7.0' (found: '$First')"
+          }
+
+      - name: Run PSScriptAnalyzer (Error severity)
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
+            Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -ErrorAction Stop
+          }
+          $Findings = Invoke-ScriptAnalyzer -Path ".\src" -Recurse -Severity Error
+          if ($Findings -and $Findings.Count -gt 0) {
+            $Findings | Format-Table -AutoSize
+            throw "PSScriptAnalyzer reported $($Findings.Count) Error-level issue(s)."
+          }
+          Write-Host "[PASS] PSScriptAnalyzer found 0 Error-level issues."
+
+      - name: Run Pester 5 Unit & Integration Test Suite
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Pester5 = Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' }
+          if (-not $Pester5) {
+            Install-Module -Name Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+          }
+          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          $Config = New-PesterConfiguration
+          $Config.Run.Path = ".\tests\PortableToolchainManager.Tests.ps1"
+          $Config.Run.Exit = $true
+          $Config.Output.Verbosity = "Detailed"
+          Invoke-Pester -Configuration $Config
+
+      - name: Verify Markdown documentation links & release allowlist
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if (-not (Test-Path -LiteralPath ".\README.txt" -PathType Leaf)) {
+            throw "Standalone README.txt for release packaging is missing!"
+          }
+
+          $MdFiles = Get-ChildItem -Recurse -Filter "*.md" -File
+          $Broken  = @()
+          foreach ($F in $MdFiles) {
+            $Text = Get-Content -LiteralPath $F.FullName -Raw
+            foreach ($M in [regex]::Matches($Text, '\[[^\]]+\]\(([^)#]+)\)')) {
+              $Href = $M.Groups[1].Value.Trim()
+              if ($Href -match '^(https?:|mailto:|#)') { continue }
+              $Resolved = Join-Path $F.DirectoryName $Href
+              if (-not (Test-Path -LiteralPath $Resolved)) {
+                $Broken += "$($F.FullName) -> $Href"
+              }
+            }
+          }
+          if ($Broken.Count -gt 0) {
+            throw ("Broken relative Markdown links:`n" + ($Broken -join "`n"))
+          }
+          Write-Host "[PASS] Checked $($MdFiles.Count) Markdown files: 0 broken relative links."
