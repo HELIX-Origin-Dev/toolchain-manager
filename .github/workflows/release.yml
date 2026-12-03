@@ -157,27 +157,49 @@ jobs:
               if (-not $Match.Success) {
                 $Match = [regex]::Match($RawCl, "(?ms)^##\s+\[Unreleased\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)")
               }
-              if ($Match.Success) { $ChangelogBody = $Match.Groups[1].Value.Trim() }
+              if ($Match.Success) {
+                $ChangelogBody = $Match.Groups[1].Value.Trim()
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Added\s*$', '### 🆕 Added'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Changed\s*$', '### 🧭 Changed'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Fixed\s*$', '### 🛠 Fixed'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Security\s*$', '### 🔐 Security'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Deprecated\s*$', '### ⏳ Deprecated'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Removed\s*$', '### 🗑 Removed'
+                $ChangelogBody = $ChangelogBody -replace '(?m)^###\s+Breaking(?:\s+changes)?\s*$', '### ⚠️ Breaking changes'
+              }
             }
 
             $PrevDisplay = if (-not [string]::IsNullOrWhiteSpace($PrevTag)) { "``$PrevTag``" } else { "Initial release" }
             $CompareUrl  = if (-not [string]::IsNullOrWhiteSpace($PrevTag)) { "$RepoUrl/compare/$PrevTag...$Tag" } else { "$RepoUrl/commits/$Tag" }
 
             $Body = @(
-              "# Portable Toolchain Manager $Tag",
+              "# 🎉 Portable Toolchain Manager $Tag",
               "",
-              "> Unified Windows PowerShell 7.x TUI & headless CLI for 38+ pure-ZIP portable developer toolchains, IDEs, and SDKs.",
+              "## 📊 Release at a glance",
               "",
               "| Field | Value |",
               "|---|---|",
               "| Version | ``$Tag`` |",
-              "| Released | ``$IsoDate`` |",
-              "| Previous version | $PrevDisplay |",
+              "| Release Date | ``$IsoDate`` |",
+              "| Previous Version | $PrevDisplay |",
               "| Archive | ``$ZipName`` ($StagedCount runtime files; $ScriptCount PS7 scripts) |",
               "| SHA-256 | ``$Hash`` |",
               "| Comparison | $CompareUrl |",
               "",
-              $ChangelogBody
+              "## 🔎 What changed",
+              "",
+              $ChangelogBody,
+              "",
+              "## 🔗 Links",
+              "",
+              "- **Repository:** $RepoUrl",
+              "- **Documentation:** https://portable-toolchain-manager.helix-origin.club/",
+              "- **Changelog:** $RepoUrl/blob/main/CHANGELOG.md",
+              "- **Organization Portal:** https://www.helix-origin.club/",
+              "",
+              "## 🙏 Thanks",
+              "",
+              "Thank you to everyone exploring, testing, and contributing to **HELIX Origin**."
             ) -join "`n"
             $Body | Set-Content -LiteralPath $OutNotesFile -Encoding UTF8
           }
