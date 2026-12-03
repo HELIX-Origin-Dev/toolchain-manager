@@ -6,7 +6,7 @@ return @{
     MenuKey     = '2'
     CategoryId  = 'languages'
     Name        = 'Core Languages & SDKs'
-    Description = 'Python, Node.js, .NET SDK, Go, Java, PowerShell 7, PHP'
+    Description = 'Python, Node.js, .NET SDK, Go, Java, PHP'
     Toolchains  = @(
         @{
             Id                = 'python'
@@ -138,31 +138,6 @@ return @{
             StripSingleTopDir = $true
             Tags              = @('java', 'jdk', 'jvm', 'temurin', 'adoptium', 'sdk')
             Resolve           = { param([string]$Version, [string]$Arch) Resolve-AdoptiumJavaZipRelease -Version $(if ($Version) { $Version } else { '21' }) -Arch $Arch }
-        },
-        @{
-            Id                = 'pwsh'
-            Aliases           = @('powershell', 'powershell7')
-            Name              = 'PowerShell 7'
-            Summary           = 'Official PowerShell 7 Windows ZIP + hashes.sha256 & isolated modules'
-            FolderName        = 'PowerShell7'
-            CheckExe          = 'pwsh.exe'
-            BinSubDirs        = @('.')
-            AppPathExes       = @('pwsh.exe')
-            DataSubDirs       = @('modules', 'profile')
-            PortableEnv       = [ordered]@{
-                POWERSHELL_TELEMETRY_OPTOUT = '1'
-            }
-            PortableFlagEnv   = @{ POWERSHELL_TELEMETRY_OPTOUT = '1' }
-            StripSingleTopDir = $true
-            Tags              = @('shell', 'powershell', 'pwsh', 'scripting')
-            Resolve           = {
-                param([string]$Version, [string]$Arch)
-                Resolve-GitHubZipRelease -Repo 'PowerShell/PowerShell' -Version $Version -Arch $Arch -AssetPatterns @{
-                    x64   = '^PowerShell-[0-9.]+-win-x64\.zip$'
-                    arm64 = '^PowerShell-[0-9.]+-win-arm64\.zip$'
-                    x86   = '^PowerShell-[0-9.]+-win-x86\.zip$'
-                }
-            }
         },
         @{
             Id                = 'php'

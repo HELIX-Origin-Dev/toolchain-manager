@@ -9,7 +9,7 @@
 
 ![Portable Toolchain Manager Interactive TUI Preview](docs/assets/preview.png)
 
-A unified, zero-Admin **PowerShell 7.x** interactive TUI and headless CLI manager for downloading, checksum-verifying, isolating, configuring, updating, and uninstalling **38+ portable Windows developer toolchains, IDEs, SDKs, compilers, and CLI tools** — strictly using **pure portable `.zip` archives** (zero SFX `.7z.exe` archives or native installers).
+A unified, zero-Admin **PowerShell 7.x** interactive TUI and headless CLI manager for downloading, checksum-verifying, isolating, configuring, updating, and uninstalling **37+ portable Windows developer toolchains, IDEs, SDKs, compilers, and CLI tools** — strictly using **pure portable `.zip` archives** (zero SFX `.7z.exe` archives or native installers).
 
 > **Note:** This repository includes both `README.md` (for GitHub) and `README.txt` (standalone quickstart for packaged release `.zip` archives).
 
@@ -27,12 +27,12 @@ A unified, zero-Admin **PowerShell 7.x** interactive TUI and headless CLI manage
 
 ---
 
-## Toolchain Catalog (6 Categories · 38 Pure-ZIP Toolchains)
+## Toolchain Catalog (6 Categories · 37 Pure-ZIP Toolchains)
 
 | # | Category | Included Pure-ZIP Toolchains, IDEs & SDKs |
 |---|---|---|
 | 1 | **Editors & IDEs** (`editors`) | `vscode`, `vscode-insiders`, `vscodium`, `neovim` |
-| 2 | **Core Languages & SDKs** (`languages`) | `python`, `nodejs`, `dotnet`, `go`, `java` (Temurin), `pwsh`, `php` |
+| 2 | **Core Languages & SDKs** (`languages`) | `python`, `nodejs`, `dotnet`, `go`, `java` (Temurin), `php` |
 | 3 | **Modern Runtimes & SDKs** (`runtimes`) | `bun`, `deno`, `zig`, `uv`, `flutter` (& Dart) |
 | 4 | **Compilers & Build Tools** (`compilers-build`) | `cmake`, `ninja`, `mingw` (WinLibs GCC), `maven`, `gradle` |
 | 5 | **Git, VCS & DevOps** (`vcs-devops`) | `git` (MinGit ZIP), `git-busybox` (ZIP), `gh`, `terraform`, `opentofu`, `helm`, `rclone` |
@@ -54,7 +54,7 @@ A unified, zero-Admin **PowerShell 7.x** interactive TUI and headless CLI manage
 
 ```bat
 PortableToolchainManager.bat                                :: Launch sleek interactive PowerShell 7 TUI
-PortableToolchainManager.bat --list                         :: List all 6 categories and 38 toolchains
+PortableToolchainManager.bat --list                         :: List all 6 categories and 37 toolchains
 PortableToolchainManager.bat --search git                   :: Search toolchains by keyword or tag
 PortableToolchainManager.bat --verify-zip go                :: Verify live official .zip URL & checksum
 PortableToolchainManager.bat --install git --dry-run        :: Preview install with zero writes
@@ -73,7 +73,7 @@ PortableToolchainManager.bat --export                       :: Export installed 
 ├── PortableToolchainManager.bat   UTF-8 launcher -> src\menu.ps1
 ├── config\
 │   ├── manager.ini                Core manager defaults (BaseInstallDir, DefaultArch, StrictZipOnly)
-│   └── toolchains\<id>.ini        38 personal per-toolchain config files (always override profiles)
+│   └── toolchains\<id>.ini        37 personal per-toolchain config files (always override profiles)
 ├── profiles\
 │   ├── <id>\*.ini                 Per-toolchain opt-in native profiles (VS Code, Python, Node, .NET, Go, Git, gh, ...)
 │   └── _bundles\*.ini             Optional multi-toolchain workstation bundles

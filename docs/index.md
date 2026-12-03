@@ -2,7 +2,7 @@
 
 ![Portable Toolchain Manager Interactive TUI Preview](assets/preview.png)
 
-Welcome to the documentation for **Portable Toolchain Manager** — one unified, zero-Admin PowerShell 7.x TUI and headless CLI for **38+ portable Windows developer toolchains, IDEs, SDKs, compilers, and CLI power-tools**.
+Welcome to the documentation for **Portable Toolchain Manager** — one unified, zero-Admin PowerShell 7.x TUI and headless CLI for **37+ portable Windows developer toolchains, IDEs, SDKs, compilers, and CLI power-tools**.
 
 ## Core Principles
 

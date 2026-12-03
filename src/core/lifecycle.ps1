@@ -46,7 +46,11 @@ function Get-ToolchainInstallDir {
                 $Depth = ($RelDir -split '[\\/]').Count
                 for ($d = 0; $d -lt $Depth; $d++) { $Candidate = Split-Path -Path $Candidate -Parent }
             }
-            if ($Candidate -and (Test-Path -LiteralPath (Join-Path $Candidate "toolchain-portable.json") -PathType Leaf)) {
+            $IsSystemDir = ($Candidate -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)')
+            if ($Candidate -and -not $IsSystemDir -and (
+                (Test-Path -LiteralPath (Join-Path $Candidate "toolchain-portable.json") -PathType Leaf) -or
+                (Test-Path -LiteralPath (Join-Path $Candidate "data") -PathType Container)
+            )) {
                 return $Candidate
             }
         }

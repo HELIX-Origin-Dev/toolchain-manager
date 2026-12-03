@@ -15,7 +15,7 @@ config\
     ├── go.ini                  # Personal Go overrides ([Toolchain], [GoEnv], [Tools], [Env])
     ├── git.ini                 # Personal Git overrides ([Toolchain], [GitConfig], [GitIgnore], [Env])
     ├── gh.ini                  # Personal GitHub CLI overrides ([Toolchain], [GhConfig], [Extensions], [Env])
-    └── <id>.ini                # One modular personal config file for each of the 38 built-in toolchains
+    └── <id>.ini                # One modular personal config file for each of the 37 built-in toolchains
 profiles\
 ├── <id>\*.ini                  # Per-toolchain opt-in native profiles (e.g. profiles\vscode\privacy.ini)
 └── _bundles\*.ini              # Optional multi-toolchain workstation bundles

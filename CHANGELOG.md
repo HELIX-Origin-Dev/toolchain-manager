@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Changed
+- Improved portable installation detection in `Get-ToolchainInstallDir` (`src\core\lifecycle.ps1`) to recognize existing non-system portable installs registered in `HKCU` `App Paths` that contain a portable `data\` folder (even before `toolchain-portable.json` is written), while continuing to ignore system directories (`C:\Windows`, `C:\Program Files*`).
+- Updated `profiles\_bundles\dev-essentials.ini`, documentation, TUI preview (`docs\assets\preview.png`), social preview (`.github\social-preview.png`), and `tests\PortableToolchainManager.Tests.ps1` to reflect the 37 built-in pure-ZIP toolchains.
+
+### Removed
+- Removed the redundant `pwsh` (PowerShell 7) catalog entry (`src\toolchains\02_languages.ps1`), its personal config (`config\toolchains\pwsh.ini`), and its opt-in profiles (`profiles\pwsh\`) because PowerShell 7.0+ is already a hard runtime prerequisite to launch Portable Toolchain Manager.
+
+### Breaking changes
+- Removed the `pwsh` toolchain ID from the built-in catalog; headless CLI invocations targeting `pwsh` (e.g. `--install pwsh`, `--configure pwsh`, `--profiles pwsh`) are no longer supported.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
@@ -21,5 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verified downloaded archives against official SHA-256 / SHA-512 upstream checksums and enforced Zip Slip directory-boundary checks during extraction.
 - Enforced exact directory-boundary matching on HKCU registry, User `PATH`, and User environment cleanup.
 
-[Unreleased]: https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/releases/tag/v0.1.0

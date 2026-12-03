@@ -15,12 +15,12 @@ BeforeAll {
 }
 
 Describe 'Portable Toolchain Manager — Catalog & Pure-ZIP Guardrails' {
-    It 'loads all 6 built-in categories with 38 toolchains and unique IDs' {
+    It 'loads all 6 built-in categories with 37 toolchains and unique IDs' {
         $catalog = Get-PtmCatalog
         $catalog.Count | Should -BeGreaterOrEqual 6
 
         $all = Get-PtmAllToolchains
-        $all.Count | Should -BeGreaterOrEqual 38
+        $all.Count | Should -BeGreaterOrEqual 37
 
         $ids = @($all | ForEach-Object { $_.Id })
         ($ids | Select-Object -Unique).Count | Should -Be $ids.Count

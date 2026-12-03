@@ -3,7 +3,7 @@ PORTABLE TOOLCHAIN MANAGER — QUICKSTART (Windows / PowerShell 7.x)
 ================================================================================
 
 Unified, zero-Admin PowerShell 7.x interactive TUI & headless CLI manager for
-38+ portable Windows developer toolchains, IDEs, SDKs, compilers & CLI tools.
+37+ portable Windows developer toolchains, IDEs, SDKs, compilers & CLI tools.
 Strictly uses pure portable .zip archives (zero SFX .7z.exe or installers).
 
 REQUIREMENTS

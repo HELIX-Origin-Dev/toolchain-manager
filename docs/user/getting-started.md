@@ -13,7 +13,7 @@
 Double-click or run `PortableToolchainManager.bat`:
 
 - Use `↑/↓` or `1`–`6` to open a toolchain category.
-- Press `/` from anywhere to filter all 38+ toolchains live.
+- Press `/` from anywhere to filter all 37+ toolchains live.
 - Press `S` to view all installed portable toolchains.
 - Press `D` to toggle **Dry-Run** mode (preview download URLs, checksums, PATH, and env vars with zero writes).
 - Press `Enter` on any toolchain to Install, Update (preserving `data\`), Configure, Verify Live `.zip`, or Uninstall.

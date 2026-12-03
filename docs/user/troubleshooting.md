@@ -6,7 +6,7 @@ Unauthenticated GitHub API calls are limited to 60 requests/hour per IP. If runn
 
 ## Non-ZIP / SFX Blocked Error
 
-Portable Toolchain Manager intentionally blocks `.7z.exe` SFX archives and `.exe`/`.msi` installers. All 38 built-in toolchains resolve strictly to official pure `.zip` archives.
+Portable Toolchain Manager intentionally blocks `.7z.exe` SFX archives and `.exe`/`.msi` installers. All 37 built-in toolchains resolve strictly to official pure `.zip` archives.
 
 ## Terminal Doesn't See New Tool After Install
 
