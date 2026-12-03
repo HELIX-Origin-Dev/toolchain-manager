@@ -1,0 +1,43 @@
+# Path-based PR labeling rules for HELIX-Origin-Dev/toolchain-manager (actions/labeler v7)
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+          - 'README.txt'
+          - 'book.toml'
+          - 'docs/**'
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/workflows/**'
+          - '.github/labeler.yml'
+          - '.github/dependabot.yml'
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'tests/**'
+
+area:core:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/core/**'
+          - 'src/utility/**'
+
+area:catalog:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/toolchains/**'
+
+area:ui:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/menu.ps1'
+          - 'ToolchainManager.bat'
+
+area:config:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'config/**'
+          - 'profiles/**'
