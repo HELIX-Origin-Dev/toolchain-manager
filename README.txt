@@ -23,6 +23,7 @@ QUICK START
   ToolchainManager.bat --verify-zip <id>              (Verify live portable .zip)
   ToolchainManager.bat --install <id> [--dir <path>]  (Standard silent installer)
   ToolchainManager.bat --install <id> --portable      (Optional Portable mode)
+  ToolchainManager.bat --migrate <id> --dir <path>    (Migrate, update paths & dedupe)
   ToolchainManager.bat --install <id> --skip-verify   (Opt out if upstream omits hash)
   ToolchainManager.bat --update <id|all> [--dry-run]  (Update existing installs)
   ToolchainManager.bat --profiles [id]                (List per-tool profiles)

@@ -536,6 +536,7 @@ function Install-PortableToolchain {
         [switch]$RestoreConfig,
         [switch]$ReinstallPackages,
         [switch]$WithOptionalTools,
+        [switch]$Deduplicate,
         [switch]$DryRun
     )
 
@@ -625,6 +626,9 @@ function Install-PortableToolchain {
         }
         if ($DoOptTools -and $Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains) {
             $null = Install-ToolchainOptionalTools -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -Arch $UseArch -InstallMode $EffMode -DryRun
+        }
+        if ($Deduplicate) {
+            $null = Remove-DuplicateToolchainInstallations -Toolchain $Toolchain -KeepInstallDir $InstallDir -KeepInstallMode $EffMode -Config $Config -DryRun
         }
         return @{ Success = $true; DryRun = $true; Release = $Release; InstallDir = $InstallDir; InstallMode = $EffMode }
     }
@@ -765,6 +769,10 @@ function Install-PortableToolchain {
         # Optional companion toolchains (e.g. Node.js native build tools)
         if ($DoOptTools -and $Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains) {
             $null = Install-ToolchainOptionalTools -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -Arch $UseArch -InstallMode $EffMode
+        }
+
+        if ($Deduplicate) {
+            $null = Remove-DuplicateToolchainInstallations -Toolchain $Toolchain -KeepInstallDir $InstallDir -KeepInstallMode $EffMode -Config $Config
         }
 
         $Verify = Test-ToolchainInstallVerification -Toolchain $Toolchain -InstallDir $InstallDir -InstallMode $EffMode
@@ -1169,12 +1177,178 @@ function Uninstall-AllToolchainInstallations {
     $BackedUpOnce = $false
     foreach ($Inst in $AllFound) {
         $DoBackupThis = $SaveConfig -and (-not $BackedUpOnce)
-        $Ok = Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Inst -Config $Config -SaveConfig:$DoBackupThis -RegistryOnly:$RegistryOnly -DryRun:$DryRun
-        if ($DoBackupThis) { $BackedUpOnce = $true }
+        if ($DoBackupThis) {
+            $null = Backup-ToolchainConfiguration -Toolchain $Toolchain -Installations $AllFound -Config $Config -DryRun:$DryRun
+            $BackedUpOnce = $true
+        }
+        $Ok = Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Inst -Config $Config -SaveConfig:$false -RegistryOnly:$RegistryOnly -DryRun:$DryRun
         if ($Ok) { $RemovedCount++ }
     }
     Write-Log "Processed $RemovedCount/$($AllFound.Count) installation(s) of $($Toolchain.Name)." "SUCCESS"
     return ($RemovedCount -gt 0)
+}
+
+function Remove-DuplicateToolchainInstallations {
+    <#
+    .SYNOPSIS
+        Deduplicates conflicting / secondary installations of a toolchain outside
+        the canonical target directory (plus conflicting MSI/Winget/Scoop/Choco
+        entries when migrating to Portable mode) and cleans stale PATH entries.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][string]$KeepInstallDir,
+        [string]$KeepInstallMode = "portable",
+        [hashtable]$Config = $null,
+        [switch]$DryRun
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+    $KeepClean  = $KeepInstallDir.Trim().Trim('"').TrimEnd('\')
+    $AllFound   = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $Config -TargetDir $KeepClean)
+    $Duplicates = [System.Collections.Generic.List[hashtable]]::new()
+
+    foreach ($Inst in $AllFound) {
+        $InstLoc = if ($Inst.InstallDir) { ([string]$Inst.InstallDir).Trim().Trim('"').TrimEnd('\') } else { "" }
+        $SameDir = (-not [string]::IsNullOrWhiteSpace($InstLoc) -and $InstLoc.Equals($KeepClean, [System.StringComparison]::OrdinalIgnoreCase))
+
+        if ($KeepInstallMode -ieq "portable") {
+            if ($Inst.Type -eq "Portable" -and $SameDir) { continue }
+            $Duplicates.Add($Inst)
+        } else {
+            if ($Inst.Type -in @("WindowsMSI", "WindowsInstaller") -and ($SameDir -or [string]::IsNullOrWhiteSpace($InstLoc))) { continue }
+            if ($Inst.Type -eq "Portable" -and $SameDir) { continue }
+            $Duplicates.Add($Inst)
+        }
+    }
+
+    # Also clean stray root binary dropped directly in the parent base container (e.g. D:\tools\gh.exe)
+    $ParentDir = Split-Path -Path $KeepClean -Parent
+    $ExeLeaf   = [System.IO.Path]::GetFileName($Toolchain.CheckExe)
+    $StrayExe  = if (-not [string]::IsNullOrWhiteSpace($ParentDir) -and -not [string]::IsNullOrWhiteSpace($ExeLeaf)) { Join-Path $ParentDir $ExeLeaf } else { "" }
+    $StrayMeta = if (-not [string]::IsNullOrWhiteSpace($ParentDir)) { Join-Path $ParentDir "toolchain-portable.json" } else { "" }
+    $HasStrayRootMeta = $false
+    if (-not [string]::IsNullOrWhiteSpace($StrayMeta) -and (Test-Path -LiteralPath $StrayMeta -PathType Leaf)) {
+        try {
+            $Rm = Get-Content -LiteralPath $StrayMeta -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($Rm.id -and ([string]$Rm.id) -ieq $Toolchain.Id) { $HasStrayRootMeta = $true }
+        } catch {}
+    }
+
+    if ($DryRun) {
+        foreach ($Dup in $Duplicates) {
+            $null = Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Dup -Config $Config -DryRun
+        }
+        if (-not [string]::IsNullOrWhiteSpace($StrayExe) -and (Test-Path -LiteralPath $StrayExe -PathType Leaf)) {
+            Write-Host "  [DRY-RUN] Remove stray parent binary '$StrayExe'" -ForegroundColor Yellow
+        }
+        if ($HasStrayRootMeta) {
+            Write-Host "  [DRY-RUN] Remove stray root metadata '$StrayMeta'" -ForegroundColor Yellow
+        }
+        return @{ Found = $Duplicates.Count; Removed = 0; AdminSkipped = 0; DryRun = $true }
+    }
+
+    $Removed      = 0
+    $AdminSkipped = 0
+    foreach ($Dup in $Duplicates) {
+        try {
+            if (Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Dup -Config $Config) {
+                $Removed++
+            }
+        } catch {
+            if ($Dup.RequiresAdmin -and -not (Test-IsCurrentProcessElevated)) {
+                $AdminSkipped++
+                Write-Log "Skipped Machine/Admin duplicate '$($Dup.DisplayName)' ($($Dup.UninstallMethod)) because current session is not elevated. Run in an elevated PowerShell prompt to finish Machine-scope cleanup." "WARN"
+            } else {
+                Write-Log "Could not remove duplicate '$($Dup.DisplayName)': $_" "WARN"
+            }
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($StrayExe) -and (Test-Path -LiteralPath $StrayExe -PathType Leaf)) {
+        Remove-Item -LiteralPath $StrayExe -Force -ErrorAction SilentlyContinue
+        $Removed++
+        Write-Log "Removed stray parent-directory binary '$StrayExe'." "SUCCESS"
+    }
+    if ($HasStrayRootMeta) {
+        Remove-Item -LiteralPath $StrayMeta -Force -ErrorAction SilentlyContinue
+        Write-Log "Removed stray root metadata '$StrayMeta'." "SUCCESS"
+    }
+
+    if ($Removed -gt 0 -or $Duplicates.Count -gt 0) {
+        Write-Log "Deduplication for $($Toolchain.Name): removed $Removed/$($Duplicates.Count) duplicate(s) (admin-skipped=$AdminSkipped)." "INFO"
+    }
+    return @{ Found = $Duplicates.Count; Removed = $Removed; AdminSkipped = $AdminSkipped; DryRun = $false }
+}
+
+function Invoke-ToolchainMigration {
+    <#
+    .SYNOPSIS
+        End-to-end migration for any toolchain: discovers all existing copies, merges
+        portable + host configs and packages into backups\, installs/updates cleanly
+        into the target directory with path/field updates, and deduplicates duplicates.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [hashtable]$Config = $null,
+        [string]$TargetDir = "",
+        [string]$Version = "",
+        [string]$Arch = "",
+        [string]$Preset = "",
+        [string]$InstallMode = "",
+        [switch]$SkipVerify,
+        [switch]$AddContextMenu,
+        [switch]$SkipPackageReinstall,
+        [switch]$SkipDedupe,
+        [switch]$DryRun
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+    $TcConfig   = Resolve-ToolchainConfiguration -ToolchainId $Toolchain.Id -Preset $Preset -ScriptRoot $Config.ScriptRoot
+    $ModesInfo  = Get-ToolchainSupportedModes -Toolchain $Toolchain
+    $ReqMode    = if (-not [string]::IsNullOrWhiteSpace($InstallMode)) {
+        $InstallMode.Trim().ToLowerInvariant()
+    } elseif ($ModesInfo.HasPortablePackage) {
+        "portable"
+    } else {
+        "standard"
+    }
+    $ModeRes    = Resolve-EffectiveInstallMode -Toolchain $Toolchain -RequestedMode $ReqMode -TcConfig $TcConfig -Config $Config -StrictRequested:(-not [string]::IsNullOrWhiteSpace($InstallMode))
+    $EffMode    = $ModeRes.EffectiveMode
+    $InstallDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
+
+    $AllFound = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $Config -TargetDir $InstallDir)
+    Write-Log "Migrating $($Toolchain.Name) -> [$EffMode] '$InstallDir' ($($AllFound.Count) existing installation(s) detected)..." "INFO"
+
+    $Bk = Backup-ToolchainConfiguration -Toolchain $Toolchain -Installations $AllFound -Config $Config -DryRun:$DryRun
+
+    if (-not $DryRun -and $EffMode -eq "portable") {
+        foreach ($Inst in $AllFound) {
+            $InstLoc = if ($Inst.InstallDir) { ([string]$Inst.InstallDir).Trim().Trim('"').TrimEnd('\') } else { "" }
+            if ($Inst.Type -ne "Portable" -and $InstLoc.Equals($InstallDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                $null = Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Inst -Config $Config
+            }
+        }
+    }
+
+    $DoRestore = ($Bk.Success -or (@(Get-ToolchainConfigBackups -ToolchainId $Toolchain.Id -Config $Config).Count -gt 0))
+    $DoReinst  = (-not $SkipPackageReinstall) -and ($Bk.PackagesCount -gt 0)
+
+    $InstRes = Install-PortableToolchain `
+        -Toolchain $Toolchain -Config $Config -TargetDir $InstallDir `
+        -Version $Version -Arch $Arch -Preset $Preset -InstallMode $EffMode `
+        -SkipVerify:$SkipVerify -AddContextMenu:$AddContextMenu `
+        -RestoreConfig:$DoRestore -ReinstallPackages:$DoReinst `
+        -Deduplicate:(-not $SkipDedupe) -DryRun:$DryRun
+
+    return @{
+        Success     = $InstRes.Success
+        DryRun      = $DryRun.IsPresent
+        InstallDir  = $InstallDir
+        InstallMode = $EffMode
+        Backup      = $Bk
+        Install     = $InstRes
+    }
 }
 
 function Export-ToolchainManifest {

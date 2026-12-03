@@ -181,4 +181,95 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
         $node.OptionalToolchains | Should -Contain 'python'
         $node.OptionalToolchains | Should -Contain 'mingw'
     }
+
+    It 'merges missing Git auth/signing sections, remaps stale gh helpers and ~/.ssh, and locks down private SSH key ACLs' {
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-gitmig-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            $toolsRoot = Join-Path $work 'tools'
+            $gitDir    = Join-Path $toolsRoot 'Git'
+            $dataDir   = Join-Path $gitDir 'data'
+            $sshDir    = Join-Path $dataDir 'ssh'
+            $ghBinDir  = Join-Path $toolsRoot 'GitHubCLI\bin'
+            New-Item -ItemType Directory -Path $sshDir, $ghBinDir -Force | Out-Null
+
+            Set-Content -Path (Join-Path $ghBinDir 'gh.exe') -Value 'stub'
+            $portCfg = Join-Path $dataDir 'gitconfig'
+            $hostCfg = Join-Path $work 'host.gitconfig'
+            "[core]`n`tlongpaths = true`n" | Set-Content -Path $portCfg -Encoding UTF8
+
+            $homeSsh = (Join-Path $env:USERPROFILE '.ssh') -replace '\\', '/'
+            @"
+[core]
+	autocrlf = input
+[user]
+	name = test-user
+	email = test@example.com
+	signingkey = $homeSsh/id_ed25519_signing.pub
+[credential "https://github.com"]
+	helper = !'D:\MISSING\gh.exe' auth git-credential
+[gpg]
+	format = ssh
+"@ | Set-Content -Path $hostCfg -Encoding UTF8
+
+            (Merge-GitConfigMissingSections -PortableGitConfigPath $portCfg -HostGitConfigPath $hostCfg) | Should -BeTrue
+            $null = Update-MigratedConfigPaths -ToolchainId 'git' -NewInstallDir $gitDir
+            $raw = Get-Content -Path $portCfg -Raw
+            $raw | Should -Match 'longpaths = true'
+            $raw | Should -Match 'email = test@example\.com'
+            $gitSlash = $gitDir -replace '\\', '/'
+            $raw | Should -Match ([regex]::Escape("$gitSlash/data/ssh/id_ed25519_signing.pub"))
+            $raw | Should -Match ([regex]::Escape((Join-Path $ghBinDir 'gh.exe')))
+
+            $privKey = Join-Path $sshDir 'id_ed25519_signing'
+            $pubKey  = Join-Path $sshDir 'id_ed25519_signing.pub'
+            Set-Content -Path $privKey -Value 'PRIVATE'
+            Set-Content -Path $pubKey  -Value 'PUBLIC'
+            (Protect-PortableSshPrivateKeys -SshDir $sshDir) | Should -Be 1
+            $privAcl = Get-Acl -LiteralPath $privKey
+            @($privAcl.Access | Where-Object { $_.IdentityReference.Value -match 'Authenticated Users|BUILTIN\\Users' }).Count | Should -Be 0
+
+            # General all-toolchain merge + missing portable fields injection (VS Code JSON, Node npmrc, NuGet XML)
+            $vscDest = Join-Path $work 'vscode.json'
+            $vscHost = Join-Path $work 'vscode-host.json'
+            '{"editor.fontSize":14}' | Set-Content -Path $vscDest -Encoding UTF8
+            '{"editor.fontSize":12,"window.autoDetectColorScheme":true,"nested":{"keep":1}}' | Set-Content -Path $vscHost -Encoding UTF8
+            (Merge-MigratedConfigFile -DestFile $vscDest -SrcFile $vscHost) | Should -BeTrue
+            $mergedJson = Get-Content -Path $vscDest -Raw | ConvertFrom-Json
+            $mergedJson.'editor.fontSize' | Should -Be 14
+            $mergedJson.'window.autoDetectColorScheme' | Should -BeTrue
+            $mergedJson.nested.keep | Should -Be 1
+
+            $nodeDir = Join-Path $toolsRoot 'NodeJS'
+            $nodeData = Join-Path $nodeDir 'data'
+            New-Item -ItemType Directory -Path $nodeData -Force | Out-Null
+            "registry=https://registry.npmjs.org/`n" | Set-Content -Path (Join-Path $nodeData 'npmrc') -Encoding UTF8
+            (Update-MigratedConfigPaths -ToolchainId 'nodejs' -NewInstallDir $nodeDir) | Should -Be 1
+            $npmrcTxt = Get-Content -Path (Join-Path $nodeData 'npmrc') -Raw
+            $npmrcTxt | Should -Match ([regex]::Escape("prefix=$nodeData\npm-global"))
+            $npmrcTxt | Should -Match ([regex]::Escape("cache=$nodeData\npm-cache"))
+
+            $netDir  = Join-Path $toolsRoot 'DotNet'
+            $netData = Join-Path $netDir 'data'
+            New-Item -ItemType Directory -Path (Join-Path $netData 'nuget') -Force | Out-Null
+            '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>' |
+                Set-Content -Path (Join-Path $netData 'nuget\NuGet.Config') -Encoding UTF8
+            (Update-MigratedConfigPaths -ToolchainId 'dotnet' -NewInstallDir $netDir) | Should -Be 1
+            (Get-Content -Path (Join-Path $netData 'nuget\NuGet.Config') -Raw) | Should -Match ([regex]::Escape("$netData\nuget\packages"))
+
+            # Moved sibling directory repair (e.g. D:\CLI\Ripgrep -> tools\Ripgrep) + expanded migration rules
+            $rgDir = Join-Path $toolsRoot 'Ripgrep'
+            New-Item -ItemType Directory -Path $rgDir -Force | Out-Null
+            '{"ripgrep.dir":"D:\\OLD_CLI\\Ripgrep"}' | Set-Content -Path $vscDest -Encoding UTF8
+            $null = Copy-Item -Path $vscDest -Destination (Join-Path $dataDir 'check-sibling.json') -Force
+            (Update-MigratedConfigPaths -ToolchainId 'git' -NewInstallDir $gitDir) | Should -Be 1
+            (Get-Content -Path (Join-Path $dataDir 'check-sibling.json') -Raw) | Should -Match ([regex]::Escape(($rgDir -replace '\\', '\\')))
+
+            foreach ($tid in @('php','ruby','deno','flutter','android-sdk','java','ripgrep','fd','zoxide','ffmpeg','postgresql','mariadb','sqlite','duckdb','ollama')) {
+                @(Get-HostConfigMigrationRules -ToolchainId $tid).Count | Should -BeGreaterOrEqual 1
+            }
+        } finally {
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }

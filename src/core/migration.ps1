@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Toolchain Configuration Backup & Migration Engine (Uninstall -> Reinstall)
 # ==============================================================================
 # Preserves a toolchain's internal configuration, SSH keys, settings, and user
@@ -157,6 +157,96 @@ function Get-HostConfigMigrationRules {
                 @{ Source = (Join-Path $HomeDir '.bunfig.toml');             TargetRel = 'bunfig.toml';      Kind = 'File' }
             )
         }
+        'php' {
+            return @(
+                @{ Source = (Join-Path $AppData 'Composer\composer.json');   TargetRel = 'composer\composer.json'; Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'Composer\config.json');     TargetRel = 'composer\config.json';   Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'Composer\auth.json');       TargetRel = 'composer\auth.json';     Kind = 'File' }
+            )
+        }
+        'ruby' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.gemrc');                   TargetRel = 'gemrc';            Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.bundle\config');           TargetRel = 'bundle\config';    Kind = 'File' }
+            )
+        }
+        'deno' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.deno\credentials.json');   TargetRel = 'credentials.json'; Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'deno');                     TargetRel = 'config';           Kind = 'Dir' }
+            )
+        }
+        'flutter' {
+            return @(
+                @{ Source = (Join-Path $AppData '.flutter');                 TargetRel = 'config\.flutter';          Kind = 'File' },
+                @{ Source = (Join-Path $AppData '.flutter_settings');        TargetRel = 'config\.flutter_settings'; Kind = 'File' },
+                @{ Source = (Join-Path $LocalData 'Pub\Cache\credentials.json'); TargetRel = 'pub-cache\credentials.json'; Kind = 'File' }
+            )
+        }
+        'android-sdk' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.android\repositories.cfg'); TargetRel = 'android-home\repositories.cfg'; Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.android\androidtool.cfg');  TargetRel = 'android-home\androidtool.cfg';  Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.android\adbkey');           TargetRel = 'android-home\adbkey';           Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.android\adbkey.pub');       TargetRel = 'android-home\adbkey.pub';       Kind = 'File' }
+            )
+        }
+        'java' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.java\.userPrefs');         TargetRel = 'prefs';            Kind = 'Dir' }
+            )
+        }
+        'ripgrep' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.ripgreprc');               TargetRel = 'ripgreprc';        Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'ripgrep\ripgreprc');        TargetRel = 'ripgreprc';        Kind = 'File' }
+            )
+        }
+        'fd' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.fdignore');                TargetRel = 'fdignore';         Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'fd\ignore');                TargetRel = 'ignore';           Kind = 'File' }
+            )
+        }
+        'zoxide' {
+            return @(
+                @{ Source = (Join-Path $LocalData 'zoxide');                 TargetRel = 'db';               Kind = 'Dir' }
+            )
+        }
+        'ffmpeg' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.ffmpeg');                  TargetRel = 'presets';          Kind = 'Dir' }
+            )
+        }
+        'postgresql' {
+            return @(
+                @{ Source = (Join-Path $AppData 'postgresql\pgpass.conf');   TargetRel = 'pgpass.conf';      Kind = 'File' },
+                @{ Source = (Join-Path $AppData 'postgresql\pg_service.conf'); TargetRel = 'pg_service.conf'; Kind = 'File' }
+            )
+        }
+        'mariadb' {
+            return @(
+                @{ Source = (Join-Path $AppData 'MySQL\.my.ini');            TargetRel = 'my.ini';           Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.my.cnf');                  TargetRel = 'my.ini';           Kind = 'File' }
+            )
+        }
+        'sqlite' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.sqliterc');                TargetRel = 'sqliterc';         Kind = 'File' }
+            )
+        }
+        'duckdb' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.duckdbrc');                TargetRel = 'duckdbrc';         Kind = 'File' }
+            )
+        }
+        'ollama' {
+            return @(
+                @{ Source = (Join-Path $HomeDir '.ollama\config.json');      TargetRel = 'config.json';      Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.ollama\id_ed25519');       TargetRel = 'id_ed25519';       Kind = 'File' },
+                @{ Source = (Join-Path $HomeDir '.ollama\id_ed25519.pub');   TargetRel = 'id_ed25519.pub';   Kind = 'File' }
+            )
+        }
         default {
             return @()
         }
@@ -167,7 +257,8 @@ function Copy-DirectoryFiltered {
     param(
         [Parameter(Mandatory = $true)][string]$SourceDir,
         [Parameter(Mandatory = $true)][string]$DestDir,
-        [string[]]$ExcludeDirNames = $script:ExcludedBackupDirNames
+        [string[]]$ExcludeDirNames = $script:ExcludedBackupDirNames,
+        [switch]$MergeExisting
     )
 
     $Copied = 0
@@ -179,11 +270,15 @@ function Copy-DirectoryFiltered {
     foreach ($Entry in (Get-ChildItem -LiteralPath $SourceDir -Force -ErrorAction SilentlyContinue)) {
         if ($Entry.PSIsContainer) {
             if ($Entry.Name -in $ExcludeDirNames) { continue }
-            $Copied += Copy-DirectoryFiltered -SourceDir $Entry.FullName -DestDir (Join-Path $DestDir $Entry.Name) -ExcludeDirNames $ExcludeDirNames
+            $Copied += Copy-DirectoryFiltered -SourceDir $Entry.FullName -DestDir (Join-Path $DestDir $Entry.Name) -ExcludeDirNames $ExcludeDirNames -MergeExisting:$MergeExisting
         } else {
             $DestFile = Join-Path $DestDir $Entry.Name
-            Copy-Item -LiteralPath $Entry.FullName -Destination $DestFile -Force -ErrorAction SilentlyContinue
-            $Copied++
+            if ($MergeExisting -and (Test-Path -LiteralPath $DestFile -PathType Leaf)) {
+                if (Merge-MigratedConfigFile -DestFile $DestFile -SrcFile $Entry.FullName) { $Copied++ }
+            } else {
+                Copy-Item -LiteralPath $Entry.FullName -Destination $DestFile -Force -ErrorAction SilentlyContinue
+                $Copied++
+            }
         }
     }
     return $Copied
@@ -315,6 +410,27 @@ function Export-InstalledToolchainPackages {
                     }
                 }
             }
+            'ruby' {
+                $Bin = & $ResolveTool 'bin\gem.cmd'
+                if (-not $Bin) { $Bin = & $ResolveTool 'bin\gem.bat' }
+                if ($Bin) {
+                    foreach ($Line in @(& $Bin list --no-versions 2>$null)) {
+                        $T = ([string]$Line).Trim()
+                        if ($T -match '^[A-Za-z0-9._-]+$' -and -not $Pkgs.Contains($T)) { $Pkgs.Add($T) }
+                    }
+                }
+            }
+            'bun' {
+                $Bin = & $ResolveTool 'bun.exe'
+                if ($Bin) {
+                    foreach ($Line in @(& $Bin pm ls -g 2>$null)) {
+                        if (([string]$Line) -match '[├└]──\s*([^\s@]+)@') {
+                            $PkgName = $Matches[1].Trim()
+                            if ($PkgName -and -not $Pkgs.Contains($PkgName)) { $Pkgs.Add($PkgName) }
+                        }
+                    }
+                }
+            }
         }
     } catch {
         Write-Log "Skipped package inventory capture for '$Id': $_" "DEBUG"
@@ -373,6 +489,12 @@ function Invoke-ReinstallBackedUpPackages {
                 }
                 'gh'     { & (Join-Path $InstallDir 'bin\gh.exe') extension install $Pkg 2>&1 | Out-Null }
                 'uv'     { & (Join-Path $InstallDir 'uv.exe') tool install $Pkg 2>&1 | Out-Null }
+                'ruby'   {
+                    $GemBin = Join-Path $InstallDir 'bin\gem.cmd'
+                    if (-not (Test-Path -LiteralPath $GemBin -PathType Leaf)) { $GemBin = Join-Path $InstallDir 'bin\gem.bat' }
+                    & $GemBin install $Pkg 2>&1 | Out-Null
+                }
+                'bun'    { & (Join-Path $InstallDir 'bun.exe') add -g $Pkg 2>&1 | Out-Null }
             }
             if ($LASTEXITCODE -eq 0) { $Ok++ }
         } catch {
@@ -423,16 +545,336 @@ function Get-ToolchainConfigBackups {
     return $List.ToArray()
 }
 
+function Merge-JsonDictionaryMissingFields {
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Target,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Source
+    )
+
+    $Changed = $false
+    foreach ($Key in $Source.Keys) {
+        if (-not $Target.Contains($Key)) {
+            $Target[$Key] = $Source[$Key]
+            $Changed = $true
+        } elseif (($Target[$Key] -is [System.Collections.IDictionary]) -and ($Source[$Key] -is [System.Collections.IDictionary])) {
+            if (Merge-JsonDictionaryMissingFields -Target $Target[$Key] -Source $Source[$Key]) {
+                $Changed = $true
+            }
+        }
+    }
+    return $Changed
+}
+
+function Merge-IniSectionsAndKeys {
+    <#
+    .SYNOPSIS
+        Merges missing [section] blocks and missing key=value entries within matching
+        sections from SrcFile into DestFile without overwriting existing DestFile keys.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$DestFile,
+        [Parameter(Mandatory = $true)][string]$SrcFile
+    )
+
+    if (-not (Test-Path -LiteralPath $SrcFile -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $DestFile -PathType Leaf)) {
+        Copy-Item -LiteralPath $SrcFile -Destination $DestFile -Force
+        return $true
+    }
+
+    $DestRaw = [System.IO.File]::ReadAllText($DestFile, [System.Text.Encoding]::UTF8)
+    $SrcRaw  = [System.IO.File]::ReadAllText($SrcFile,  [System.Text.Encoding]::UTF8)
+
+    $ParseIni = {
+        param([string]$Text)
+        $Preamble = [System.Collections.Generic.List[string]]::new()
+        $Sections = [System.Collections.Generic.List[hashtable]]::new()
+        $ByName   = @{}
+        $Cur      = $null
+        foreach ($Line in ($Text -split "`r?`n")) {
+            if ($Line -match '^\s*\[([^\]]+)\]\s*$') {
+                $Hdr = $Matches[1].Trim()
+                $Cur = @{ Header = $Hdr; Lines = [System.Collections.Generic.List[string]]::new(); Keys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+                $Sections.Add($Cur)
+                $ByName[$Hdr.ToLowerInvariant()] = $Cur
+            } elseif ($null -ne $Cur) {
+                $Cur.Lines.Add($Line)
+                if ($Line -match '^\s*([^;#=\s][^=]*?)\s*=') {
+                    $null = $Cur.Keys.Add($Matches[1].Trim())
+                }
+            } else {
+                $Preamble.Add($Line)
+            }
+        }
+        return @{ Preamble = $Preamble; Sections = $Sections; ByName = $ByName }
+    }
+
+    $D = & $ParseIni $DestRaw
+    $S = & $ParseIni $SrcRaw
+    $Changed = $false
+
+    foreach ($Ss in $S.Sections) {
+        $KeyLow = $Ss.Header.ToLowerInvariant()
+        if ($D.ByName.ContainsKey($KeyLow)) {
+            $Ds = $D.ByName[$KeyLow]
+            foreach ($Line in $Ss.Lines) {
+                if ($Line -match '^\s*([^;#=\s][^=]*?)\s*=') {
+                    $KName = $Matches[1].Trim()
+                    if (-not $Ds.Keys.Contains($KName)) {
+                        $Ds.Lines.Add($Line)
+                        $null = $Ds.Keys.Add($KName)
+                        $Changed = $true
+                    }
+                }
+            }
+        } else {
+            $NewSec = @{ Header = $Ss.Header; Lines = [System.Collections.Generic.List[string]]::new(); Keys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+            foreach ($Line in $Ss.Lines) { $NewSec.Lines.Add($Line) }
+            $D.Sections.Add($NewSec)
+            $D.ByName[$KeyLow] = $NewSec
+            $Changed = $true
+        }
+    }
+
+    if (-not $Changed) { return $false }
+
+    $Out = [System.Collections.Generic.List[string]]::new()
+    $PreText = ($D.Preamble -join [Environment]::NewLine).TrimEnd()
+    if (-not [string]::IsNullOrWhiteSpace($PreText)) { $Out.Add($PreText) }
+    foreach ($Sec in $D.Sections) {
+        $Body = ($Sec.Lines -join [Environment]::NewLine).TrimEnd()
+        $Out.Add("[$($Sec.Header)]$([Environment]::NewLine)$Body")
+    }
+
+    $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($DestFile, ($Out -join ([Environment]::NewLine + [Environment]::NewLine)) + [Environment]::NewLine, $Utf8NoBom)
+    return $true
+}
+
+function Merge-GitConfigMissingSections {
+    param(
+        [Parameter(Mandatory = $true)][string]$PortableGitConfigPath,
+        [Parameter(Mandatory = $true)][string]$HostGitConfigPath
+    )
+    return (Merge-IniSectionsAndKeys -DestFile $PortableGitConfigPath -SrcFile $HostGitConfigPath)
+}
+
+function Merge-XmlMissingElements {
+    param(
+        [Parameter(Mandatory = $true)][string]$DestFile,
+        [Parameter(Mandatory = $true)][string]$SrcFile
+    )
+
+    try {
+        [xml]$DestXml = [System.IO.File]::ReadAllText($DestFile, [System.Text.Encoding]::UTF8)
+        [xml]$SrcXml  = [System.IO.File]::ReadAllText($SrcFile,  [System.Text.Encoding]::UTF8)
+    } catch { return $false }
+
+    $DRoot = $DestXml.DocumentElement
+    $SRoot = $SrcXml.DocumentElement
+    if (-not $DRoot -or -not $SRoot -or $DRoot.Name -ine $SRoot.Name) { return $false }
+
+    $Changed = $false
+    foreach ($SChild in $SRoot.ChildNodes) {
+        if ($SChild.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+        $DMatch = $null
+        foreach ($DC in $DRoot.ChildNodes) {
+            if ($DC.NodeType -eq [System.Xml.XmlNodeType]::Element -and $DC.Name -eq $SChild.Name) { $DMatch = $DC; break }
+        }
+        if (-not $DMatch) {
+            [void]$DRoot.AppendChild($DestXml.ImportNode($SChild, $true))
+            $Changed = $true
+        } else {
+            foreach ($SSub in $SChild.ChildNodes) {
+                if ($SSub.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                $KeyAttr = $SSub.GetAttribute('key')
+                $Already = $false
+                foreach ($DSub in $DMatch.ChildNodes) {
+                    if ($DSub.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                    if ($KeyAttr) {
+                        if ($DSub.Name -eq $SSub.Name -and $DSub.GetAttribute('key') -ieq $KeyAttr) { $Already = $true; break }
+                    } elseif ($DSub.OuterXml -eq $SSub.OuterXml) {
+                        $Already = $true; break
+                    }
+                }
+                if (-not $Already) {
+                    [void]$DMatch.AppendChild($DestXml.ImportNode($SSub, $true))
+                    $Changed = $true
+                }
+            }
+        }
+    }
+
+    if (-not $Changed) { return $false }
+    $Settings = [System.Xml.XmlWriterSettings]::new()
+    $Settings.Indent = $true
+    $Settings.Encoding = [System.Text.UTF8Encoding]::new($false)
+    $Writer = [System.Xml.XmlWriter]::Create($DestFile, $Settings)
+    try { $DestXml.Save($Writer) } finally { $Writer.Dispose() }
+    return $true
+}
+
+function Merge-FlatKeyValueMissingFields {
+    param(
+        [Parameter(Mandatory = $true)][string]$DestFile,
+        [Parameter(Mandatory = $true)][string]$SrcFile
+    )
+
+    $DestRaw  = [System.IO.File]::ReadAllText($DestFile, [System.Text.Encoding]::UTF8)
+    $SrcRaw   = [System.IO.File]::ReadAllText($SrcFile,  [System.Text.Encoding]::UTF8)
+    $SeenKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $Out      = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($Line in ($DestRaw -split "`r?`n")) {
+        $Out.Add($Line)
+        $T = $Line.Trim()
+        if ($T -and -not ($T.StartsWith('#') -or $T.StartsWith(';'))) {
+            if ($T -match '^([^=:\s]+)\s*[=:]') { $null = $SeenKeys.Add($Matches[1].Trim()) }
+            else { $null = $SeenKeys.Add($T) }
+        }
+    }
+
+    $Changed = $false
+    foreach ($Line in ($SrcRaw -split "`r?`n")) {
+        $T = $Line.Trim()
+        if ([string]::IsNullOrWhiteSpace($T) -or $T.StartsWith('#') -or $T.StartsWith(';')) { continue }
+        $Key = if ($T -match '^([^=:\s]+)\s*[=:]') { $Matches[1].Trim() } else { $T }
+        if (-not $SeenKeys.Contains($Key)) {
+            $Out.Add($Line)
+            $null = $SeenKeys.Add($Key)
+            $Changed = $true
+        }
+    }
+
+    if (-not $Changed) { return $false }
+    $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($DestFile, (($Out -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine), $Utf8NoBom)
+    return $true
+}
+
+function Merge-MigratedConfigFile {
+    <#
+    .SYNOPSIS
+        Merges missing keys/sections from an incoming config file (host or backup)
+        into an existing destination config across JSON, INI/TOML, XML, YAML, and KV formats.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$DestFile,
+        [Parameter(Mandatory = $true)][string]$SrcFile
+    )
+
+    if (-not (Test-Path -LiteralPath $SrcFile -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $DestFile -PathType Leaf)) {
+        $Parent = Split-Path -Path $DestFile -Parent
+        if (-not [string]::IsNullOrWhiteSpace($Parent) -and -not (Test-Path -LiteralPath $Parent -PathType Container)) {
+            New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $SrcFile -Destination $DestFile -Force -ErrorAction SilentlyContinue
+        return $true
+    }
+
+    $Ext  = [System.IO.Path]::GetExtension($DestFile).ToLowerInvariant()
+    $Name = [System.IO.Path]::GetFileName($DestFile)
+
+    if ($Ext -in @('.json', '.jsonc')) {
+        try {
+            $DestRaw = [System.IO.File]::ReadAllText($DestFile, [System.Text.Encoding]::UTF8)
+            $SrcRaw  = [System.IO.File]::ReadAllText($SrcFile,  [System.Text.Encoding]::UTF8)
+            $StripComments = {
+                param([string]$Txt)
+                return ([regex]::Replace($Txt, '(?m)^\s*//.*$', ''))
+            }
+            $DObj = (& $StripComments $DestRaw) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+            $SObj = (& $StripComments $SrcRaw)  | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+            if (($DObj -is [System.Collections.IDictionary]) -and ($SObj -is [System.Collections.IDictionary])) {
+                if (Merge-JsonDictionaryMissingFields -Target $DObj -Source $SObj) {
+                    $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+                    [System.IO.File]::WriteAllText($DestFile, (($DObj | ConvertTo-Json -Depth 12) + [Environment]::NewLine), $Utf8NoBom)
+                    return $true
+                }
+            }
+        } catch {}
+        return $false
+    }
+
+    if ($Ext -in @('.ini', '.toml', '.conf', '.cfg') -or $Name -in @('gitconfig', 'php.ini', 'pip.ini', 'rclone.conf', 'uv.toml', 'bunfig.toml', 'starship.toml')) {
+        return (Merge-IniSectionsAndKeys -DestFile $DestFile -SrcFile $SrcFile)
+    }
+
+    if ($Ext -in @('.xml', '.config') -or $Name -in @('NuGet.Config', 'settings.xml')) {
+        return (Merge-XmlMissingElements -DestFile $DestFile -SrcFile $SrcFile)
+    }
+
+    if ($Ext -in @('.properties', '.rc') -or $Name -in @('npmrc', 'env', 'gradle.properties', 'ripgreprc', 'gitignore_global', 'terraform.rc', 'tofurc')) {
+        return (Merge-FlatKeyValueMissingFields -DestFile $DestFile -SrcFile $SrcFile)
+    }
+
+    if ($Ext -in @('.yml', '.yaml')) {
+        $DestRaw = [System.IO.File]::ReadAllText($DestFile, [System.Text.Encoding]::UTF8)
+        if ([string]::IsNullOrWhiteSpace($DestRaw)) {
+            Copy-Item -LiteralPath $SrcFile -Destination $DestFile -Force
+            return $true
+        }
+        return (Merge-FlatKeyValueMissingFields -DestFile $DestFile -SrcFile $SrcFile)
+    }
+
+    return $false
+}
+
+function Protect-PortableSshPrivateKeys {
+    <#
+    .SYNOPSIS
+        Locks down NTFS ACLs on restored SSH private keys under data\ssh\ so
+        OpenSSH/Git on non-profile drives (e.g. D:\tools\Git\data\ssh) does not
+        reject keys due to inherited Authenticated Users / Users permissions.
+    #>
+    param([Parameter(Mandatory = $true)][string]$SshDir)
+
+    if (-not (Test-Path -LiteralPath $SshDir -PathType Container)) { return 0 }
+
+    $Protected = 0
+    $MeSid     = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $SystemSid = [System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
+    $AdminSid  = [System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+    $PublicNames = @('known_hosts', 'known_hosts.old', 'allowed_signers', 'config')
+
+    foreach ($F in @(Get-ChildItem -LiteralPath $SshDir -File -ErrorAction SilentlyContinue)) {
+        if ($F.Extension -ieq '.pub' -or $F.Name -in $PublicNames) { continue }
+        try {
+            $Acl = [System.Security.AccessControl.FileSecurity]::new()
+            $Acl.SetAccessRuleProtection($true, $false)
+            foreach ($Sid in @($MeSid, $SystemSid, $AdminSid)) {
+                $Rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+                    $Sid,
+                    [System.Security.AccessControl.FileSystemRights]::FullControl,
+                    [System.Security.AccessControl.AccessControlType]::Allow
+                )
+                $Acl.AddAccessRule($Rule)
+            }
+            [System.IO.FileSystemAclExtensions]::SetAccessControl($F, $Acl)
+            $Protected++
+        } catch {
+            Write-Log "Could not restrict ACL on SSH private key '$($F.FullName)': $_" "WARN"
+        }
+    }
+
+    if ($Protected -gt 0) {
+        Write-Log "Restricted NTFS permissions on $Protected portable SSH private key(s) in '$SshDir'." "SUCCESS"
+    }
+    return $Protected
+}
+
 function Backup-ToolchainConfiguration {
     <#
     .SYNOPSIS
-        Saves a toolchain's internal configuration (portable data\ or native host
-        configs, SSH keys, user settings) into backups\<id>\<timestamp>\data\ so
-        it can be reused automatically upon reinstallation.
+        Saves a toolchain's internal configuration (portable data\ across any discovered
+        installations + native host configs, SSH keys, user settings) into
+        backups\<id>\<timestamp>\data\ so it can be reused and merged on reinstall.
     #>
     param(
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
         [hashtable]$Installation = $null,
+        [hashtable[]]$Installations = @(),
         [hashtable]$Config = $null,
         [switch]$DryRun
     )
@@ -442,20 +884,30 @@ function Backup-ToolchainConfiguration {
     $Stamp      = (Get-Date).ToString("yyyyMMdd-HHmmss")
     $BackupDir  = Join-Path $Config.ScriptRoot "backups\$Id\$Stamp"
     $BackupData = Join-Path $BackupDir "data"
-    $SourceType = if ($Installation -and $Installation.Type) { [string]$Installation.Type } else { "Host" }
-    $SourceDir  = if ($Installation -and $Installation.InstallDir) { [string]$Installation.InstallDir } else { "" }
+
+    $AllInsts = [System.Collections.Generic.List[hashtable]]::new()
+    if ($Installation) { $AllInsts.Add($Installation) }
+    foreach ($Extra in @($Installations)) {
+        if ($Extra -and -not $AllInsts.Contains($Extra)) { $AllInsts.Add($Extra) }
+    }
+
+    $SourceType = if ($AllInsts.Count -gt 0 -and $AllInsts[0].Type) { [string]$AllInsts[0].Type } else { "Host" }
+    $SourceDir  = if ($AllInsts.Count -gt 0 -and $AllInsts[0].InstallDir) { [string]$AllInsts[0].InstallDir } else { "" }
 
     $SourcesToSave = [System.Collections.Generic.List[hashtable]]::new()
+    $SeenDataDirs  = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-    # 1. If portable (or directory has portable data\), preserve its data\ folder (excluding volatile caches)
-    if (-not [string]::IsNullOrWhiteSpace($SourceDir)) {
-        $PortData = Join-Path $SourceDir "data"
-        if (Test-Path -LiteralPath $PortData -PathType Container) {
+    # 1. Preserve portable data\ from ALL discovered installations (excluding volatile caches)
+    foreach ($Inst in $AllInsts) {
+        $Dir = if ($Inst.InstallDir) { [string]$Inst.InstallDir } else { "" }
+        if ([string]::IsNullOrWhiteSpace($Dir)) { continue }
+        $PortData = Join-Path $Dir "data"
+        if ((Test-Path -LiteralPath $PortData -PathType Container) -and $SeenDataDirs.Add($PortData.TrimEnd('\'))) {
             $SourcesToSave.Add(@{ Source = $PortData; TargetRel = ""; Kind = "PortableData" })
         }
     }
 
-    # 2. Check native host config locations (crucial when migrating from normal/MSI/Winget/Scoop/Choco -> portable!)
+    # 2. Check native host config locations (merged cleanly onto any portable data!)
     $HostRules = @(Get-HostConfigMigrationRules -ToolchainId $Id)
     foreach ($Rule in $HostRules) {
         if ($Rule.Kind -eq 'File' -and (Test-Path -LiteralPath $Rule.Source -PathType Leaf)) {
@@ -465,7 +917,20 @@ function Backup-ToolchainConfiguration {
         }
     }
 
-    $CapturedPkgs = @(Export-InstalledToolchainPackages -Toolchain $Toolchain -SourceDir $SourceDir)
+    $PkgSet = [System.Collections.Generic.List[string]]::new()
+    if ($AllInsts.Count -gt 0) {
+        foreach ($Inst in $AllInsts) {
+            $Dir = if ($Inst.InstallDir) { [string]$Inst.InstallDir } else { "" }
+            foreach ($P in @(Export-InstalledToolchainPackages -Toolchain $Toolchain -SourceDir $Dir)) {
+                if (-not $PkgSet.Contains($P)) { $PkgSet.Add($P) }
+            }
+        }
+    } else {
+        foreach ($P in @(Export-InstalledToolchainPackages -Toolchain $Toolchain -SourceDir "")) {
+            if (-not $PkgSet.Contains($P)) { $PkgSet.Add($P) }
+        }
+    }
+    $CapturedPkgs = $PkgSet.ToArray()
 
     if ($SourcesToSave.Count -eq 0 -and $CapturedPkgs.Count -eq 0) {
         Write-Log "No internal configuration files or packages found to back up for '$($Toolchain.Name)'." "INFO"
@@ -490,23 +955,17 @@ function Backup-ToolchainConfiguration {
 
     foreach ($S in $SourcesToSave) {
         if ($S.Kind -eq 'PortableData') {
-            $n = Copy-DirectoryFiltered -SourceDir $S.Source -DestDir $BackupData
+            $n = Copy-DirectoryFiltered -SourceDir $S.Source -DestDir $BackupData -MergeExisting
             $TotalFiles += $n
             if ($n -gt 0) { $SavedItems.Add("portable-data ($n files)") }
         } elseif ($S.Kind -eq 'Dir') {
             $Dest = Join-Path $BackupData $S.TargetRel
-            $n = Copy-DirectoryFiltered -SourceDir $S.Source -DestDir $Dest
+            $n = Copy-DirectoryFiltered -SourceDir $S.Source -DestDir $Dest -MergeExisting
             $TotalFiles += $n
             if ($n -gt 0) { $SavedItems.Add("$($S.TargetRel) ($n files)") }
         } elseif ($S.Kind -eq 'File') {
             $Dest = Join-Path $BackupData $S.TargetRel
-            $Parent = Split-Path -Path $Dest -Parent
-            if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-                New-Item -ItemType Directory -Path $Parent -Force | Out-Null
-            }
-            # Don't clobber an already-copied portable file with an older host file
-            if (-not (Test-Path -LiteralPath $Dest -PathType Leaf)) {
-                Copy-Item -LiteralPath $S.Source -Destination $Dest -Force -ErrorAction SilentlyContinue
+            if (Merge-MigratedConfigFile -DestFile $Dest -SrcFile $S.Source) {
                 $TotalFiles++
                 $SavedItems.Add($S.TargetRel)
             }
@@ -546,23 +1005,189 @@ function Backup-ToolchainConfiguration {
     return @{ Success = ($TotalFiles -gt 0 -or $CapturedPkgs.Count -gt 0); BackupDir = $BackupDir; FilesCopied = $TotalFiles; PackagesCount = $CapturedPkgs.Count; Items = @($SavedItems) }
 }
 
+function Resolve-MigratedSiblingToolPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$BrokenPath,
+        [Parameter(Mandatory = $true)][string]$BaseToolsDir
+    )
+
+    $CleanBroken = $BrokenPath -replace '\\\\', '\'
+    if ([string]::IsNullOrWhiteSpace($CleanBroken)) { return $null }
+    if (Test-Path -LiteralPath $CleanBroken -PathType Leaf) { return $null }
+
+    $Leaf = [System.IO.Path]::GetFileName($CleanBroken)
+    if ([string]::IsNullOrWhiteSpace($Leaf)) { return $null }
+
+    if (-not [string]::IsNullOrWhiteSpace($BaseToolsDir) -and (Test-Path -LiteralPath $BaseToolsDir -PathType Container)) {
+        foreach ($SiblingDir in @(Get-ChildItem -LiteralPath $BaseToolsDir -Directory -ErrorAction SilentlyContinue)) {
+            foreach ($CandRel in @($Leaf, "bin\$Leaf", "cmd\$Leaf", "Scripts\$Leaf")) {
+                $CandPath = Join-Path $SiblingDir.FullName $CandRel
+                if (Test-Path -LiteralPath $CandPath -PathType Leaf) { return $CandPath }
+            }
+        }
+    }
+
+    $CmdHit = Get-Command -Name $Leaf -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($CmdHit -and $CmdHit.Source -and (Test-Path -LiteralPath $CmdHit.Source -PathType Leaf)) {
+        return $CmdHit.Source
+    }
+    return $null
+}
+
+function Set-MigratedToolchainRequiredFields {
+    <#
+    .SYNOPSIS
+        Ensures required portable isolation keys/elements exist and point to the
+        active portable data\ directory even when migrated from a host config that lacked them.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$ToolchainId,
+        [Parameter(Mandatory = $true)][System.IO.FileInfo]$File,
+        [Parameter(Mandatory = $true)][string]$Content,
+        [Parameter(Mandatory = $true)][string]$NewDataDir
+    )
+
+    $Curr      = $Content
+    $DataSlash = $NewDataDir -replace '\\', '/'
+
+    $EnsureKeyValueLine = {
+        param([string]$Text, [string]$Key, [string]$Value, [string]$Sep = '=')
+        $EscKey = [regex]::Escape($Key)
+        if ($Text -imatch "(?im)^(\s*$EscKey\s*$Sep\s*).*$") {
+            return ([regex]::Replace($Text, "(?im)^(\s*$EscKey\s*$Sep\s*).*$", "`${1}$Value"))
+        }
+        $Nl = "`n"
+        return ($Text.TrimEnd() + $Nl + "$Key$Sep$Value" + $Nl)
+    }
+
+    switch ($ToolchainId.ToLowerInvariant()) {
+        { $_ -in @('git', 'git-busybox') } {
+            if ($File.Name -ieq 'gitconfig') {
+                $Temp = [System.IO.Path]::GetTempFileName()
+                try {
+                    [System.IO.File]::WriteAllText($Temp, $Curr, [System.Text.UTF8Encoding]::new($false))
+                    $PatchFile = [System.IO.Path]::GetTempFileName()
+                    @"
+[core]
+	excludesFile = $DataSlash/gitignore_global
+	longpaths = true
+[init]
+	defaultBranch = main
+"@ | Set-Content -LiteralPath $PatchFile -Encoding UTF8
+                    $null = Merge-IniSectionsAndKeys -DestFile $Temp -SrcFile $PatchFile
+                    $Curr = [System.IO.File]::ReadAllText($Temp, [System.Text.Encoding]::UTF8)
+                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*excludesFile\s*=\s*).*$', "`${1}$DataSlash/gitignore_global")
+                    Remove-Item -LiteralPath $PatchFile -Force -ErrorAction SilentlyContinue
+                } finally {
+                    Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        'python' {
+            if ($File.Name -ieq 'pip.ini') {
+                if ($Curr -imatch '(?im)^(\s*cache-dir\s*=\s*).*$') {
+                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*cache-dir\s*=\s*).*$', "`${1}$NewDataDir\pip-cache")
+                } elseif ($Curr -imatch '(?im)^\[global\]') {
+                    $Curr = [regex]::Replace($Curr, '(?im)(\[global\]\s*\r?\n)', "`$1cache-dir = $NewDataDir\pip-cache`n", 1)
+                } else {
+                    $Curr = "[global]`ncache-dir = $NewDataDir\pip-cache`n`n" + $Curr.TrimStart()
+                }
+            }
+        }
+        'nodejs' {
+            if ($File.Name -ieq 'npmrc') {
+                $Curr = & $EnsureKeyValueLine $Curr 'prefix' "$NewDataDir\npm-global" '='
+                $Curr = & $EnsureKeyValueLine $Curr 'cache'  "$NewDataDir\npm-cache"  '='
+            }
+        }
+        'dotnet' {
+            if ($File.Name -ieq 'NuGet.Config') {
+                if ($Curr -imatch '(?i)(<add\s+key="globalPackagesFolder"\s+value=")[^"]*(")') {
+                    $Curr = [regex]::Replace($Curr, '(?i)(<add\s+key="globalPackagesFolder"\s+value=")[^"]*(")', "`${1}$NewDataDir\nuget\packages`${2}")
+                } elseif ($Curr -imatch '(?is)<config\b') {
+                    $Curr = [regex]::Replace($Curr, '(?i)(<config[^>]*>\s*)', "`$1`n    <add key=`"globalPackagesFolder`" value=`"$NewDataDir\nuget\packages`" />", 1)
+                } elseif ($Curr -imatch '(?i)</configuration>') {
+                    $Curr = [regex]::Replace($Curr, '(?i)(</configuration>)', "  <config>`n    <add key=`"globalPackagesFolder`" value=`"$NewDataDir\nuget\packages`" />`n  </config>`n`$1", 1)
+                }
+            }
+        }
+        'go' {
+            if ($File.Name -ieq 'env') {
+                $Curr = & $EnsureKeyValueLine $Curr 'GOPATH'         "$NewDataDir\gopath"     '='
+                $Curr = & $EnsureKeyValueLine $Curr 'GOBIN'          "$NewDataDir\gopath\bin" '='
+                $Curr = & $EnsureKeyValueLine $Curr 'GOMODCACHE'     "$NewDataDir\pkg\mod"    '='
+                $Curr = & $EnsureKeyValueLine $Curr 'GOCACHE'        "$NewDataDir\go-build"   '='
+                $Curr = & $EnsureKeyValueLine $Curr 'GOTMPDIR'       "$NewDataDir\tmp"        '='
+                $Curr = & $EnsureKeyValueLine $Curr 'GOTELEMETRYDIR' "$NewDataDir\telemetry"  '='
+            }
+        }
+        'maven' {
+            if ($File.Name -ieq 'settings.xml' -and $Curr -imatch '(?is)<localRepository>[^<]*</localRepository>') {
+                $Curr = [regex]::Replace($Curr, '(?is)<localRepository>[^<]*</localRepository>', "<localRepository>$NewDataDir\repository</localRepository>")
+            }
+        }
+        'uv' {
+            if ($File.Name -ieq 'uv.toml') {
+                $Curr = & $EnsureKeyValueLine $Curr 'cache-dir' "`"$DataSlash/cache`"" ' = '
+                $Curr = & $EnsureKeyValueLine $Curr 'python-install-directory' "`"$DataSlash/python`"" ' = '
+            }
+        }
+        'mariadb' {
+            if ($File.Name -ieq 'my.ini') {
+                $Curr = & $EnsureKeyValueLine $Curr 'basedir' ($CleanNew -replace '\\', '/') '='
+                $Curr = & $EnsureKeyValueLine $Curr 'datadir' "$DataSlash/datadir" '='
+            }
+        }
+        'mongodb' {
+            if ($File.Name -in @('mongod.cfg', 'mongod.conf')) {
+                $Curr = [regex]::Replace($Curr, '(?im)^(\s*dbPath:\s*).*$', "`${1}$NewDataDir\db")
+                $Curr = [regex]::Replace($Curr, '(?im)^(\s*path:\s*).*$', "`${1}$NewDataDir\log\mongod.log")
+            }
+        }
+        'php' {
+            if ($File.Name -ieq 'php.ini') {
+                $ExtDir = Join-Path $CleanNew 'ext'
+                if (Test-Path -LiteralPath $ExtDir -PathType Container) {
+                    $Curr = & $EnsureKeyValueLine $Curr 'extension_dir' "`"$ExtDir`"" ' = '
+                }
+            }
+        }
+        { $_ -in @('terraform', 'opentofu') } {
+            if ($File.Name -in @('terraform.rc', 'tofurc')) {
+                if ($Curr -imatch '(?im)^(\s*plugin_cache_dir\s*=\s*).*$') {
+                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*plugin_cache_dir\s*=\s*).*$', "`${1}`"$DataSlash/plugin-cache`"")
+                } else {
+                    $Curr = $Curr.TrimEnd() + "`nplugin_cache_dir = `"$DataSlash/plugin-cache`"`n"
+                }
+            }
+        }
+    }
+
+    return $Curr
+}
+
 function Update-MigratedConfigPaths {
     <#
     .SYNOPSIS
-        Rewrites embedded old installation / host config paths inside restored
-        text configuration files to point to the new portable InstallDir\data\
-        (handling backslash, JSON double-backslash, and forward-slash forms).
+        Rewrites embedded old installation, host profile, and moved sibling executable
+        paths inside restored text configuration files, and guarantees required portable
+        isolation fields are populated across all toolchains.
     #>
     param(
         [Parameter(Mandatory = $true)][string]$ToolchainId,
         [Parameter(Mandatory = $true)][string]$NewInstallDir,
         [string]$OldSourceDir = "",
-        [object[]]$SourceMappings = @()
+        [object[]]$SourceMappings = @(),
+        [string]$TargetDir = "",
+        [switch]$StandardMode
     )
 
     $CleanNew   = $NewInstallDir.Trim().Trim('"').TrimEnd('\')
     $NewDataDir = Join-Path $CleanNew "data"
-    if (-not (Test-Path -LiteralPath $NewDataDir -PathType Container)) { return 0 }
+    $ScanRoot   = if (-not [string]::IsNullOrWhiteSpace($TargetDir)) { $TargetDir.Trim().Trim('"').TrimEnd('\') } else { $NewDataDir }
+    if (-not (Test-Path -LiteralPath $ScanRoot -PathType Container)) { return 0 }
+
+    $BaseToolsDir = Split-Path -Path $CleanNew -Parent
 
     # Build ordered list of (OldPath -> NewPath) replacements, longest-first to avoid partial overlaps
     $Pairs = [System.Collections.Generic.List[hashtable]]::new()
@@ -576,9 +1201,20 @@ function Update-MigratedConfigPaths {
         if (-not $Map -or [string]::IsNullOrWhiteSpace([string]$Map.source)) { continue }
         $OldP = ([string]$Map.source).Trim().Trim('"').TrimEnd('\')
         $Rel  = ([string]$Map.targetRel).Trim().TrimStart('\')
-        $NewP = if ([string]::IsNullOrWhiteSpace($Rel)) { $NewDataDir } else { Join-Path $NewDataDir $Rel }
+        $NewP = if ($StandardMode) { $OldP } elseif ([string]::IsNullOrWhiteSpace($Rel)) { $NewDataDir } else { Join-Path $NewDataDir $Rel }
         if (-not $OldP.Equals($NewP, [System.StringComparison]::OrdinalIgnoreCase)) {
             $Pairs.Add(@{ Old = $OldP; New = $NewP })
+        }
+    }
+
+    if (-not $StandardMode) {
+        foreach ($Rule in @(Get-HostConfigMigrationRules -ToolchainId $ToolchainId)) {
+            $OldRule = ([string]$Rule.Source).Trim().Trim('"').TrimEnd('\')
+            $Rel     = ([string]$Rule.TargetRel).Trim().TrimStart('\')
+            $NewRule = if ([string]::IsNullOrWhiteSpace($Rel)) { $NewDataDir } else { Join-Path $NewDataDir $Rel }
+            if (-not [string]::IsNullOrWhiteSpace($OldRule) -and -not $OldRule.Equals($NewRule, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $Pairs.Add(@{ Old = $OldRule; New = $NewRule })
+            }
         }
     }
 
@@ -586,12 +1222,12 @@ function Update-MigratedConfigPaths {
 
     # Strictly limit rewriting to known UTF-8 text config files (never touch binary files or private keys)
     $TextExts  = @('.ini', '.json', '.jsonc', '.toml', '.yml', '.yaml', '.xml', '.rc', '.conf', '.cfg', '.properties', '.lua', '.config')
-    $TextNames = @('gitconfig', 'npmrc', 'env', 'config', 'tofurc', 'ripgreprc', 'php.ini', 'pip.ini', 'NuGet.Config', 'settings.xml', 'gradle.properties')
+    $TextNames = @('gitconfig', 'npmrc', 'env', 'config', 'tofurc', 'ripgreprc', 'php.ini', 'pip.ini', 'NuGet.Config', 'settings.xml', 'gradle.properties', 'gemrc', 'sqliterc', 'duckdbrc', 'fdignore', 'ignore', '.flutter', '.flutter_settings', 'composer.json', 'config.json', 'credentials.json', 'repositories.cfg', 'androidtool.cfg', 'pgpass.conf', 'pg_service.conf', 'my.ini')
 
     $UpdatedFiles = 0
     $Utf8NoBom    = [System.Text.UTF8Encoding]::new($false)
 
-    $AllFiles = @(Get-ChildItem -LiteralPath $NewDataDir -Recurse -File -ErrorAction SilentlyContinue)
+    $AllFiles = @(Get-ChildItem -LiteralPath $ScanRoot -Recurse -File -ErrorAction SilentlyContinue)
     foreach ($F in $AllFiles) {
         $ExtOk  = ($F.Extension.ToLowerInvariant() -in $TextExts)
         $NameOk = ($F.Name -in $TextNames)
@@ -609,68 +1245,60 @@ function Update-MigratedConfigPaths {
             $OldSlash = $OldRaw -replace '\\', '/'
             $NewSlash = $NewRaw -replace '\\', '/'
 
-            # 1. JSON double-backslash form first (most specific)
             if ($OldJson -ne $OldRaw) {
                 $Curr = [regex]::Replace($Curr, [regex]::Escape($OldJson), { param($m) $NewJson }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
             }
-            # 2. Standard Windows backslash form
             $Curr = [regex]::Replace($Curr, [regex]::Escape($OldRaw), { param($m) $NewRaw }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-            # 3. Forward-slash form (Git, SSH, Terraform, Go, etc.)
             if ($OldSlash -ne $OldRaw) {
                 $Curr = [regex]::Replace($Curr, [regex]::Escape($OldSlash), { param($m) $NewSlash }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
             }
         }
 
-        # Toolchain-specific canonical path directives so portable data\ isolation stays intact
-        $DataSlash = $NewDataDir -replace '\\', '/'
-        switch ($ToolchainId.ToLowerInvariant()) {
-            { $_ -in @('git', 'git-busybox') } {
-                if ($F.Name -ieq 'gitconfig') {
-                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*excludesFile\s*=\s*).*$', "`${1}$DataSlash/gitignore_global")
-                }
+        # Repair broken Windows executable paths that point to moved/migrated sibling tools
+        $Curr = [regex]::Replace($Curr, '([A-Za-z]:(?:\\\\|\\|/)[^''"\r\n<>|*?\s]+\.(?:exe|cmd|bat))', {
+            param($m)
+            $RawHit = $m.Value
+            $Fixed  = Resolve-MigratedSiblingToolPath -BrokenPath $RawHit -BaseToolsDir $BaseToolsDir
+            if ([string]::IsNullOrWhiteSpace($Fixed)) { return $RawHit }
+            if ($RawHit.Contains('\\')) { return ($Fixed -replace '\\', '\\') }
+            if ($RawHit.Contains('/'))  { return ($Fixed -replace '\\', '/') }
+            return $Fixed
+        }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+        # Also repair stale directory paths that moved into a matching sibling folder under $BaseToolsDir
+        if (-not [string]::IsNullOrWhiteSpace($BaseToolsDir) -and (Test-Path -LiteralPath $BaseToolsDir -PathType Container)) {
+            $SiblingFolders = @(Get-ChildItem -LiteralPath $BaseToolsDir -Directory -ErrorAction SilentlyContinue)
+            if ($SiblingFolders.Count -gt 0) {
+                $Curr = [regex]::Replace($Curr, '([A-Za-z]:(?:\\\\|\\|/)[^''"\r\n<>|*?\s]+)(?<!\.(?:exe|cmd|bat|dll|zip|msi))', {
+                    param($m)
+                    $RawHit = $m.Value
+                    $Norm   = ($RawHit -replace '\\\\', '\' -replace '/', '\').TrimEnd('\')
+                    if ([string]::IsNullOrWhiteSpace($Norm) -or (Test-Path -LiteralPath $Norm)) { return $RawHit }
+                    $Leaf = [System.IO.Path]::GetFileName($Norm)
+                    if ([string]::IsNullOrWhiteSpace($Leaf)) { return $RawHit }
+                    $HitDir = $SiblingFolders | Where-Object { $_.Name -ieq $Leaf } | Select-Object -First 1
+                    if (-not $HitDir) { return $RawHit }
+                    $Fixed = $HitDir.FullName
+                    if ($RawHit.Contains('\\')) { return ($Fixed -replace '\\', '\\') }
+                    if ($RawHit.Contains('/'))  { return ($Fixed -replace '\\', '/') }
+                    return $Fixed
+                }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
             }
-            'python' {
-                if ($F.Name -ieq 'pip.ini') {
-                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*cache-dir\s*=\s*).*$', "`${1}$NewDataDir\pip-cache")
-                }
-            }
-            'nodejs' {
-                if ($F.Name -ieq 'npmrc') {
-                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*prefix\s*=\s*).*$', "`${1}$NewDataDir\npm-global")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*cache\s*=\s*).*$', "`${1}$NewDataDir\npm-cache")
-                }
-            }
-            'dotnet' {
-                if ($F.Name -ieq 'NuGet.Config') {
-                    $Curr = [regex]::Replace($Curr, '(?i)(<add\s+key="globalPackagesFolder"\s+value=")[^"]*(")', "`${1}$NewDataDir\nuget\packages`${2}")
-                }
-            }
-            'go' {
-                if ($F.Name -ieq 'env') {
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOPATH=).*$', "`${1}$NewDataDir\gopath")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOBIN=).*$', "`${1}$NewDataDir\gopath\bin")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOMODCACHE=).*$', "`${1}$NewDataDir\pkg\mod")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOCACHE=).*$', "`${1}$NewDataDir\go-build")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOTMPDIR=).*$', "`${1}$NewDataDir\tmp")
-                    $Curr = [regex]::Replace($Curr, '(?im)^(GOTELEMETRYDIR=).*$', "`${1}$NewDataDir\telemetry")
-                }
-            }
-            { $_ -in @('terraform', 'opentofu') } {
-                if ($F.Name -in @('terraform.rc', 'tofurc')) {
-                    $Curr = [regex]::Replace($Curr, '(?im)^(\s*plugin_cache_dir\s*=\s*).*$', "`${1}`"$DataSlash/plugin-cache`"")
-                }
-            }
+        }
+
+        if (-not $StandardMode) {
+            $Curr = Set-MigratedToolchainRequiredFields -ToolchainId $ToolchainId -File $F -Content $Curr -NewDataDir $NewDataDir
         }
 
         if ($Curr -ne $Orig) {
             [System.IO.File]::WriteAllText($F.FullName, $Curr, $Utf8NoBom)
             $UpdatedFiles++
-            Write-Log "Remapped migrated paths in '$($F.FullName)'." "DEBUG"
+            Write-Log "Updated migrated config '$($F.FullName)'." "DEBUG"
         }
     }
 
     if ($UpdatedFiles -gt 0) {
-        Write-Log "Updated embedded paths in $UpdatedFiles migrated config file(s) for '$ToolchainId'." "SUCCESS"
+        Write-Log "Updated paths and required fields in $UpdatedFiles migrated config file(s) for '$ToolchainId'." "SUCCESS"
     }
     return $UpdatedFiles
 }
@@ -702,37 +1330,10 @@ function Restore-ToolchainConfigurationBackup {
     $IsStd = ($InstallMode -ieq "standard")
     $TargetData = Join-Path $InstallDir "data"
     if ($DryRun) {
-        $DstLabel = if ($IsStd) { "native host config location(s) (Standard mode)" } else { "'$TargetData' (with embedded path remapping)" }
+        $DstLabel = if ($IsStd) { "native host config location(s) (Standard mode)" } else { "'$TargetData' (merge missing fields & update paths)" }
         Write-Host "  [DRY-RUN] Restore saved config backup '$($Chosen.Stamp)' -> $DstLabel" -ForegroundColor Yellow
         return @{ Success = $true; DryRun = $true; FilesRestored = 0; RemappedFiles = 0; BackupDir = $Chosen.BackupDir }
     }
-
-    if ($IsStd) {
-        $Rules = @(Get-HostConfigMigrationRules -ToolchainId $Toolchain.Id)
-        $SeenRel = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        $Count = 0
-        foreach ($Rule in $Rules) {
-            if ($SeenRel.Contains($Rule.TargetRel)) { continue }
-            $SrcItem = Join-Path $Chosen.DataDir $Rule.TargetRel
-            if ($Rule.Kind -eq 'Dir' -and (Test-Path -LiteralPath $SrcItem -PathType Container)) {
-                $Count += Copy-DirectoryFiltered -SourceDir $SrcItem -DestDir $Rule.Source -ExcludeDirNames @()
-                $null = $SeenRel.Add($Rule.TargetRel)
-            } elseif ($Rule.Kind -eq 'File' -and (Test-Path -LiteralPath $SrcItem -PathType Leaf)) {
-                $DstFile = if ($Toolchain.Id -ieq 'rust') { Join-Path $InstallDir $Rule.TargetRel } else { $Rule.Source }
-                $Parent = Split-Path -Path $DstFile -Parent
-                if (-not [string]::IsNullOrWhiteSpace($Parent) -and -not (Test-Path -LiteralPath $Parent -PathType Container)) {
-                    New-Item -ItemType Directory -Path $Parent -Force | Out-Null
-                }
-                Copy-Item -LiteralPath $SrcItem -Destination $DstFile -Force -ErrorAction SilentlyContinue
-                $Count++
-                $null = $SeenRel.Add($Rule.TargetRel)
-            }
-        }
-        Write-Log "Restored $Count saved configuration file(s) from backup '$($Chosen.Stamp)' into Standard host config location(s)." "SUCCESS"
-        return @{ Success = ($Count -gt 0); FilesRestored = $Count; RemappedFiles = 0; BackupDir = $Chosen.BackupDir }
-    }
-
-    $Count = Copy-DirectoryFiltered -SourceDir $Chosen.DataDir -DestDir $TargetData -ExcludeDirNames @()
 
     $OldSrcDir = ""
     $Mappings  = @()
@@ -745,7 +1346,37 @@ function Restore-ToolchainConfigurationBackup {
         } catch {}
     }
 
+    if ($IsStd) {
+        $Rules    = @(Get-HostConfigMigrationRules -ToolchainId $Toolchain.Id)
+        $SeenRel  = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $Count    = 0
+        $Remapped = 0
+        foreach ($Rule in $Rules) {
+            if ($SeenRel.Contains($Rule.TargetRel)) { continue }
+            $SrcItem = Join-Path $Chosen.DataDir $Rule.TargetRel
+            if ($Rule.Kind -eq 'Dir' -and (Test-Path -LiteralPath $SrcItem -PathType Container)) {
+                $Count += Copy-DirectoryFiltered -SourceDir $SrcItem -DestDir $Rule.Source -ExcludeDirNames @() -MergeExisting
+                $Remapped += Update-MigratedConfigPaths -ToolchainId $Toolchain.Id -NewInstallDir $InstallDir -OldSourceDir $OldSrcDir -SourceMappings $Mappings -TargetDir $Rule.Source -StandardMode
+                if ($Rule.TargetRel -ieq 'ssh') { $null = Protect-PortableSshPrivateKeys -SshDir $Rule.Source }
+                $null = $SeenRel.Add($Rule.TargetRel)
+            } elseif ($Rule.Kind -eq 'File' -and (Test-Path -LiteralPath $SrcItem -PathType Leaf)) {
+                $DstFile = if ($Toolchain.Id -ieq 'rust') { Join-Path $InstallDir $Rule.TargetRel } else { $Rule.Source }
+                if (Merge-MigratedConfigFile -DestFile $DstFile -SrcFile $SrcItem) { $Count++ }
+                $Remapped += Update-MigratedConfigPaths -ToolchainId $Toolchain.Id -NewInstallDir $InstallDir -OldSourceDir $OldSrcDir -SourceMappings $Mappings -TargetDir (Split-Path -Path $DstFile -Parent) -StandardMode
+                $null = $SeenRel.Add($Rule.TargetRel)
+            }
+        }
+        Write-Log "Restored $Count saved configuration file(s) from backup '$($Chosen.Stamp)' into Standard host config location(s) ($Remapped path updates)." "SUCCESS"
+        return @{ Success = ($Count -gt 0); FilesRestored = $Count; RemappedFiles = $Remapped; BackupDir = $Chosen.BackupDir }
+    }
+
+    $Count = Copy-DirectoryFiltered -SourceDir $Chosen.DataDir -DestDir $TargetData -ExcludeDirNames @() -MergeExisting
     $Remapped = Update-MigratedConfigPaths -ToolchainId $Toolchain.Id -NewInstallDir $InstallDir -OldSourceDir $OldSrcDir -SourceMappings $Mappings
-    Write-Log "Restored $Count saved configuration file(s) from backup '$($Chosen.Stamp)' into '$TargetData' ($Remapped config path(s) updated)." "SUCCESS"
+    if ($Toolchain.Id.ToLowerInvariant() -in @('git', 'git-busybox')) {
+        $null = Protect-PortableSshPrivateKeys -SshDir (Join-Path $TargetData 'ssh')
+    } elseif ($Toolchain.Id.ToLowerInvariant() -eq 'ollama') {
+        $null = Protect-PortableSshPrivateKeys -SshDir $TargetData
+    }
+    Write-Log "Restored $Count saved configuration file(s) from backup '$($Chosen.Stamp)' into '$TargetData' ($Remapped config file(s) updated)." "SUCCESS"
     return @{ Success = ($Count -gt 0); FilesRestored = $Count; RemappedFiles = $Remapped; BackupDir = $Chosen.BackupDir }
 }

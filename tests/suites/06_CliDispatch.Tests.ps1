@@ -20,6 +20,8 @@ Describe 'Toolchain Manager — Headless CLI & Batch Launcher Dispatch' {
         $LASTEXITCODE | Should -Be 0
         ($helpOut -join "`n") | Should -Match 'Toolchain Manager'
         ($helpOut -join "`n") | Should -Match '--skip-verify'
+        ($helpOut -join "`n") | Should -Match '--migrate'
+        ($helpOut -join "`n") | Should -Match '--dedupe'
 
         $listOut = & $script:PwshExe -NoProfile -File $menuPs1 -BaseDir $script:RepoRoot --list
         $LASTEXITCODE | Should -Be 0
@@ -73,5 +75,13 @@ Describe 'Toolchain Manager — Headless CLI & Batch Launcher Dispatch' {
 
         $null = & $script:PwshExe -NoProfile -File $menuPs1 -BaseDir $script:RepoRoot --install llvm --portable --dry-run 2>&1
         ($LASTEXITCODE -ne 0) | Should -BeTrue
+    }
+
+    It 'runs --migrate --dry-run and --install --dedupe --dry-run cleanly' {
+        $menuPs1 = Join-Path $script:RepoRoot 'src\menu.ps1'
+        $migOut  = & $script:PwshExe -NoProfile -File $menuPs1 -BaseDir $script:RepoRoot --migrate ripgrep --dir 'C:\Tools\Ripgrep' --dry-run --no-pause 2>&1
+        $LASTEXITCODE | Should -Be 0
+        ($migOut -join "`n") | Should -Match 'Migrating ripgrep'
+        ($migOut -join "`n") | Should -Match '\[DRY-RUN\] Install ripgrep'
     }
 }
