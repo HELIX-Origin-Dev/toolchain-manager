@@ -1,7 +1,7 @@
 [book]
-title = "Portable Toolchain Manager"
+title = "Toolchain Manager"
 authors = ["HELIX-Origin-Dev"]
-description = "Documentation for the unified PowerShell 7.x Portable Toolchain Manager for Windows."
+description = "Documentation for the unified PowerShell 7.x Toolchain Manager for Windows (silent custom-directory installs + optional portable mode)."
 src = "docs"
 language = "en"
 
@@ -15,10 +15,10 @@ command = "mdbook-mermaid"
 [output.html]
 default-theme = "rust"
 preferred-dark-theme = "navy"
-site-url = "https://portable-toolchain-manager.helix-origin.club/"
-cname = "portable-toolchain-manager.helix-origin.club"
-git-repository-url = "https://github.com/HELIX-Origin-Dev/portable-toolchain-manager"
-edit-url-template = "https://github.com/HELIX-Origin-Dev/portable-toolchain-manager/edit/main/{path}"
+site-url = "https://toolchain-manager.helix-origin.club/"
+cname = "toolchain-manager.helix-origin.club"
+git-repository-url = "https://github.com/HELIX-Origin-Dev/toolchain-manager"
+edit-url-template = "https://github.com/HELIX-Origin-Dev/toolchain-manager/edit/main/{path}"
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
 additional-css = ["docs/css/custom.css"]
 

@@ -10,7 +10,7 @@ if (-not (Get-Variable -Name LoggerState -Scope Script -ErrorAction SilentlyCont
     $script:LoggerState = @{
         LogFilePath  = $null
         Component    = "general"
-        ProjectName  = "portable-toolchain-manager"
+        ProjectName  = "toolchain-manager"
         SessionStart = [DateTime]::MinValue
         Initialized  = $false
         QuietConsole = $false
@@ -30,11 +30,11 @@ function Get-SafeFilePrefix {
     param([string]$RawName)
 
     if ([string]::IsNullOrWhiteSpace($RawName)) {
-        return "portable-toolchain-manager"
+        return "toolchain-manager"
     }
     $Safe = ($RawName.Trim() -replace '[^a-zA-Z0-9._-]', '-').Trim('-')
     if ([string]::IsNullOrWhiteSpace($Safe)) {
-        return "portable-toolchain-manager"
+        return "toolchain-manager"
     }
     return $Safe
 }

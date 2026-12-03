@@ -1,10 +1,12 @@
 ================================================================================
-PORTABLE TOOLCHAIN MANAGER — QUICKSTART (Windows / PowerShell 7.x)
+TOOLCHAIN MANAGER — QUICKSTART (Windows / PowerShell 7.x)
 ================================================================================
 
-Unified, zero-Admin PowerShell 7.x interactive TUI & headless CLI manager for
-37+ portable Windows developer toolchains, IDEs, SDKs, compilers & CLI tools.
-Strictly uses pure portable .zip archives (zero SFX .7z.exe or installers).
+Unified PowerShell 7.x interactive TUI & headless CLI manager for 51+ Windows
+developer toolchains, IDEs, SDKs, compilers, databases, AI/LLM runtimes & CLIs.
+- Default (Standard Mode): Official silent installer to your chosen directory.
+- Optional (Portable Mode): Self-contained <InstallDir>\data\ .zip / portable mode.
+- Universal Uninstaller: Detects & removes Managed, MSI/EXE, Winget, Scoop & Choco.
 
 REQUIREMENTS
 ------------
@@ -14,34 +16,36 @@ REQUIREMENTS
 
 QUICK START
 -----------
-  PortableToolchainManager.bat                                (Interactive TUI)
-  PortableToolchainManager.bat --list                         (List all toolchains)
-  PortableToolchainManager.bat --search <query>               (Search catalog)
-  PortableToolchainManager.bat --verify-zip <id>              (Check live .zip)
-  PortableToolchainManager.bat --install <id> [--dry-run]     (Install pure .zip)
-  PortableToolchainManager.bat --update <id|all> [--dry-run]  (Update, keep data\)
-  PortableToolchainManager.bat --profiles [id]                (List per-tool profiles)
-  PortableToolchainManager.bat --status [id]                  (Show status)
-  PortableToolchainManager.bat --uninstall <id> [--registry-only]
-  PortableToolchainManager.bat --help
+  ToolchainManager.bat                                (Interactive TUI)
+  ToolchainManager.bat --list                         (List all toolchains & modes)
+  ToolchainManager.bat --search <query>               (Search catalog)
+  ToolchainManager.bat --verify-pkg <id>              (Verify live installer/pkg)
+  ToolchainManager.bat --install <id> [--dir <path>]  (Standard silent installer)
+  ToolchainManager.bat --install <id> --portable      (Optional Portable mode)
+  ToolchainManager.bat --update <id|all> [--dry-run]  (Update existing installs)
+  ToolchainManager.bat --profiles [id]                (List per-tool profiles)
+  ToolchainManager.bat --status [id]                  (Show ALL detected installs)
+  ToolchainManager.bat --uninstall <id> [--save-config] [--portable-only]
+  ToolchainManager.bat --help
 
 TUI SHORTCUTS
 -------------
   Up / Down : Move selection          Enter : Open category / manage toolchain
-  1 - 6     : Jump to category        /     : Live search across all toolchains
-  S         : Installed status        D     : Toggle Dry-Run preview mode
-  L         : Toggle diagnostic log   Q     : Quit
+  1 - 8     : Jump to category        /     : Live search across all toolchains
+  M         : Toggle Standard/Portable S    : Installed status across all sources
+  D         : Toggle Dry-Run preview  L     : Toggle diagnostic log
+  Q         : Quit
 
 CONFIGURATION & PLUGINS
 -----------------------
-  config\manager.ini            BaseInstallDir (default D:\CLI), arch & defaults
-  config\toolchains\<id>.ini    Personal per-toolchain settings (always win)
+  config\manager.ini            BaseInstallDir, DefaultInstallMode (standard|portable), arch
+  config\toolchains\<id>.ini    Personal per-toolchain settings & [Workloads] (always win)
   profiles\<id>\*.ini           Per-toolchain opt-in native profiles
   profiles\_bundles\*.ini       Optional multi-toolchain workstation bundles
-  src\toolchains\custom\        Drop-in custom portable .zip toolchain packs
+  src\toolchains\custom\        Drop-in custom toolchain packs
 
 DOCUMENTATION
 -------------
-  Docs : https://portable-toolchain-manager.helix-origin.club/
-  Repo : https://github.com/HELIX-Origin-Dev/portable-toolchain-manager
+  Docs : https://toolchain-manager.helix-origin.club/
+  Repo : https://github.com/HELIX-Origin-Dev/toolchain-manager
 ================================================================================

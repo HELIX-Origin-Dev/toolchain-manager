@@ -8,9 +8,9 @@ if (-not (Get-Command -Name Write-Log -ErrorAction SilentlyContinue)) {
 }
 
 $script:PtmListSections = @(
-    'Extensions', 'Packages', 'Tools', 'Modules', 'Toolchains',
+    'Extensions', 'Packages', 'Tools', 'Modules', 'Toolchains', 'Workloads',
     'GitIgnore', 'FdIgnore', 'RipgrepRc', 'BatConfig',
-    'InitLua', 'StarshipToml', 'LazygitYml'
+    'InitLua', 'StarshipToml', 'LazygitYml', 'CargoConfig'
 )
 
 function Resolve-ConfigBool {
@@ -56,14 +56,16 @@ function Import-StructuredIniFile {
         Path        = $Path
         Exists      = (Test-Path -LiteralPath $Path -PathType Leaf)
         Toolchain   = [ordered]@{
-            InstallDir         = ""
-            Arch               = ""
-            Version            = ""
-            AutoAddPath        = ""
-            AutoAddRegistry    = ""
-            AutoSetPortableEnv = ""
-            AutoAddContextMenu = ""
-            OptionalProfiles   = [System.Collections.Generic.List[string]]::new()
+            InstallDir           = ""
+            InstallMode          = ""
+            Arch                 = ""
+            Version              = ""
+            AutoAddPath          = ""
+            AutoAddRegistry      = ""
+            AutoSetPortableEnv   = ""
+            AutoAddContextMenu   = ""
+            InstallOptionalTools = ""
+            OptionalProfiles     = [System.Collections.Generic.List[string]]::new()
         }
         Sections    = [ordered]@{}
         Lists       = [ordered]@{}
@@ -88,7 +90,7 @@ function Import-StructuredIniFile {
             if (-not $Result.Lists.Contains($CurrentSection)) {
                 $Result.Lists[$CurrentSection] = [System.Collections.Generic.List[string]]::new()
             }
-            if ($CurrentSection -in @('InitLua', 'StarshipToml', 'LazygitYml', 'RipgrepRc', 'BatConfig', 'GitIgnore', 'FdIgnore')) {
+            if ($CurrentSection -in @('InitLua', 'StarshipToml', 'LazygitYml', 'RipgrepRc', 'BatConfig', 'GitIgnore', 'FdIgnore', 'CargoConfig')) {
                 if (-not $Result.Lists[$CurrentSection].Contains($Trim)) {
                     $Result.Lists[$CurrentSection].Add($Trim)
                 }
@@ -145,6 +147,27 @@ function Import-StructuredIniFile {
     return $Result
 }
 
+function Get-DetectedSystemArch {
+    try {
+        switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()) {
+            "arm64" { return "arm64" }
+            "x86"   { return "x86" }
+            default { return "x64" }
+        }
+    } catch {
+        if ($env:PROCESSOR_ARCHITECTURE -ieq "ARM64") { return "arm64" }
+        if ($env:PROCESSOR_ARCHITECTURE -ieq "x86")   { return "x86" }
+        return "x64"
+    }
+}
+
+function Get-FallbackBaseInstallDir {
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        return (Join-Path $env:LOCALAPPDATA "Toolchains")
+    }
+    return (Join-Path $env:USERPROFILE "Toolchains")
+}
+
 function Get-ManagerConfig {
     param([string]$ScriptRoot = "")
 
@@ -159,22 +182,24 @@ function Get-ManagerConfig {
     $IniPath    = if (Test-Path -LiteralPath $PrimaryIni -PathType Leaf) { $PrimaryIni } else { $LegacyIni }
 
     $Cfg = @{
-        ScriptRoot         = $ScriptRoot
-        ConfigDir          = (Join-Path $ScriptRoot "config")
-        ToolchainsCfgDir   = (Join-Path $ScriptRoot "config\toolchains")
-        ProfilesDir        = (Join-Path $ScriptRoot "profiles")
-        IniPath            = $IniPath
-        IniFound           = $false
-        BaseInstallDir     = "D:\CLI"
-        DefaultArch        = "x64"
-        VerifyChecksum     = "true"
-        StrictZipOnly      = "true"
-        AutoAddPath        = "true"
-        AutoAddRegistry    = "true"
-        AutoSetPortableEnv = "true"
-        AutoAddContextMenu = "false"
-        LogRetentionDays   = 30
-        LogFilePrefix      = "session"
+        ScriptRoot            = $ScriptRoot
+        ConfigDir             = (Join-Path $ScriptRoot "config")
+        ToolchainsCfgDir      = (Join-Path $ScriptRoot "config\toolchains")
+        ProfilesDir           = (Join-Path $ScriptRoot "profiles")
+        IniPath               = $IniPath
+        IniFound              = $false
+        DefaultInstallMode    = ""
+        BaseInstallDir        = ""
+        DefaultArch           = ""
+        VerifyChecksum        = "true"
+        AllowSilentInstallers = "true"
+        StrictZipOnly         = "false"
+        AutoAddPath           = "true"
+        AutoAddRegistry       = "true"
+        AutoSetPortableEnv    = "true"
+        AutoAddContextMenu    = "false"
+        LogRetentionDays      = 30
+        LogFilePrefix         = "session"
     }
 
     if (-not (Test-Path -LiteralPath $IniPath -PathType Leaf)) {

@@ -1,5 +1,5 @@
-# ==============================================================================
-# Unified Portable Toolchain Lifecycle Engine (Install, Update, Configure, Remove)
+﻿# ==============================================================================
+# Unified Toolchain Lifecycle Engine (Standard Silent Installer + Optional Portable)
 # ==============================================================================
 
 $SrcRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -9,6 +9,8 @@ if (-not (Get-Command -Name Add-UserPathDirectory -ErrorAction SilentlyContinue)
 if (-not (Get-Command -Name Add-OfficialToolchainRegistry -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\registry.ps1" }
 if (-not (Get-Command -Name Get-ManagerConfig -ErrorAction SilentlyContinue))      { . "$PSScriptRoot\config.ps1" }
 if (-not (Get-Command -Name Invoke-ApplyToolchainConfiguration -ErrorAction SilentlyContinue)) { . "$PSScriptRoot\config-apply.ps1" }
+if (-not (Get-Command -Name Find-AllToolchainInstallations -ErrorAction SilentlyContinue))     { . "$PSScriptRoot\discovery.ps1" }
+if (-not (Get-Command -Name Backup-ToolchainConfiguration -ErrorAction SilentlyContinue))      { . "$PSScriptRoot\migration.ps1" }
 if (-not (Get-Command -Name Get-PtmCatalog -ErrorAction SilentlyContinue))         { . "$PSScriptRoot\catalog.ps1" }
 
 function Get-ToolchainInstallDir {
@@ -40,24 +42,112 @@ function Get-ToolchainInstallDir {
         $ExeName = [System.IO.Path]::GetFileName($Toolchain.CheckExe)
         $RegExe  = Find-ExeInOfficialAppPaths -ExeName $ExeName
         if ($RegExe -and (Test-Path -LiteralPath $RegExe -PathType Leaf)) {
-            $RelDir = Split-Path -Path $Toolchain.CheckExe -Parent
-            $Candidate = Split-Path -Path $RegExe -Parent
-            if (-not [string]::IsNullOrWhiteSpace($RelDir)) {
-                $Depth = ($RelDir -split '[\\/]').Count
-                for ($d = 0; $d -lt $Depth; $d++) { $Candidate = Split-Path -Path $Candidate -Parent }
+            $RelCands = [System.Collections.Generic.List[string]]::new()
+            $RelCands.Add($Toolchain.CheckExe)
+            if ($Toolchain.ContainsKey('StandardCheckExe') -and -not [string]::IsNullOrWhiteSpace($Toolchain.StandardCheckExe) -and -not $RelCands.Contains($Toolchain.StandardCheckExe)) {
+                $RelCands.Add($Toolchain.StandardCheckExe)
             }
-            $IsSystemDir = ($Candidate -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)')
-            if ($Candidate -and -not $IsSystemDir -and (
-                (Test-Path -LiteralPath (Join-Path $Candidate "toolchain-portable.json") -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $Candidate "data") -PathType Container)
-            )) {
-                return $Candidate
+            foreach ($RelExe in $RelCands) {
+                $RelDir    = Split-Path -Path $RelExe -Parent
+                $Candidate = Split-Path -Path $RegExe -Parent
+                if (-not [string]::IsNullOrWhiteSpace($RelDir)) {
+                    $Depth = ($RelDir -split '[\\/]').Count
+                    for ($d = 0; $d -lt $Depth; $d++) { $Candidate = Split-Path -Path $Candidate -Parent }
+                }
+                $IsSystemDir = ($Candidate -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)')
+                if ($Candidate -and -not $IsSystemDir -and (Test-Path -LiteralPath (Join-Path $Candidate $RelExe) -PathType Leaf) -and (
+                    (Test-Path -LiteralPath (Join-Path $Candidate "toolchain-portable.json") -PathType Leaf) -or
+                    (Test-Path -LiteralPath (Join-Path $Candidate "data") -PathType Container)
+                )) {
+                    return $Candidate
+                }
             }
         }
     }
 
-    $Base = if ($Config -and -not [string]::IsNullOrWhiteSpace($Config.BaseInstallDir)) { $Config.BaseInstallDir } else { "D:\CLI" }
+    $Base = if ($Config -and -not [string]::IsNullOrWhiteSpace($Config.BaseInstallDir)) { $Config.BaseInstallDir } else { Get-FallbackBaseInstallDir }
     return (Join-Path $Base.TrimEnd('\') $Toolchain.FolderName)
+}
+
+function Get-ToolchainSupportedModes {
+    param([Parameter(Mandatory = $true)][hashtable]$Toolchain)
+
+    $HasInstaller = ($Toolchain.ContainsKey('ResolveInstaller') -and $Toolchain.ResolveInstaller -is [scriptblock])
+    $HasPortable  = ($Toolchain.ContainsKey('Resolve') -and $Toolchain.Resolve -is [scriptblock])
+    return @{
+        HasOfficialInstaller = $HasInstaller
+        HasPortablePackage   = $HasPortable
+        Label                = if ($HasInstaller -and $HasPortable) {
+            "STD+PORT"
+        } elseif ($HasInstaller) {
+            "STD-ONLY"
+        } else {
+            "PORTABLE"
+        }
+    }
+}
+
+function Resolve-EffectiveInstallMode {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [string]$RequestedMode = "",
+        [hashtable]$TcConfig = $null,
+        [hashtable]$Config = $null,
+        [switch]$StrictRequested
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+    $RawMode = if (-not [string]::IsNullOrWhiteSpace($RequestedMode)) {
+        $RequestedMode
+    } elseif ($TcConfig -and $TcConfig.Overrides -and -not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.InstallMode)) {
+        $TcConfig.Overrides.InstallMode
+    } elseif (-not [string]::IsNullOrWhiteSpace($Config.DefaultInstallMode)) {
+        $Config.DefaultInstallMode
+    } else {
+        "standard"
+    }
+
+    $Desired = switch ($RawMode.Trim().ToLowerInvariant()) {
+        "portable" { "portable" }
+        "zip"      { "portable" }
+        default    { "standard" }
+    }
+
+    $Modes = Get-ToolchainSupportedModes -Toolchain $Toolchain
+    if ($Desired -eq "standard") {
+        if ($Modes.HasOfficialInstaller) {
+            return @{ DesiredMode = "standard"; EffectiveMode = "standard"; FallbackReason = "" }
+        }
+        return @{
+            DesiredMode    = "standard"
+            EffectiveMode  = "portable"
+            FallbackReason = "Upstream does not ship a native Windows installer; using Portable mode (.zip)"
+        }
+    }
+
+    # Portable mode requested
+    if ($Modes.HasPortablePackage) {
+        return @{ DesiredMode = "portable"; EffectiveMode = "portable"; FallbackReason = "" }
+    }
+    if ($StrictRequested -and -not [string]::IsNullOrWhiteSpace($RequestedMode)) {
+        throw "'$($Toolchain.Name)' does not support Portable mode. Use Standard mode ('--mode standard') for silent custom-directory installation."
+    }
+    return @{
+        DesiredMode    = "portable"
+        EffectiveMode  = "standard"
+        FallbackReason = "Toolchain does not have a portable distribution; using Standard mode (official silent installer to custom directory)"
+    }
+}
+
+function Get-ToolchainCheckExeCandidates {
+    param([Parameter(Mandatory = $true)][hashtable]$Toolchain)
+
+    $List = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($Toolchain.CheckExe)) { $List.Add($Toolchain.CheckExe) }
+    if ($Toolchain.ContainsKey('StandardCheckExe') -and -not [string]::IsNullOrWhiteSpace($Toolchain.StandardCheckExe) -and -not $List.Contains($Toolchain.StandardCheckExe)) {
+        $List.Add($Toolchain.StandardCheckExe)
+    }
+    return $List.ToArray()
 }
 
 function Test-ToolchainInstalled {
@@ -72,8 +162,11 @@ function Test-ToolchainInstalled {
     if ([string]::IsNullOrWhiteSpace($InstallDir) -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) {
         return $false
     }
-    $ExePath = Join-Path $InstallDir $Toolchain.CheckExe
-    return (Test-Path -LiteralPath $ExePath -PathType Leaf)
+    foreach ($RelExe in (Get-ToolchainCheckExeCandidates -Toolchain $Toolchain)) {
+        $ExePath = Join-Path $InstallDir $RelExe
+        if (Test-Path -LiteralPath $ExePath -PathType Leaf) { return $true }
+    }
+    return $false
 }
 
 function Get-InstalledToolchainInfo {
@@ -90,34 +183,48 @@ function Get-InstalledToolchainInfo {
     $Installed  = Test-ToolchainInstalled -Toolchain $Toolchain -InstallDir $InstallDir
     $MetaPath   = Join-Path $InstallDir "toolchain-portable.json"
 
-    $Version = ""
-    $Arch    = ""
-    $Asset   = ""
+    $Version     = ""
+    $Arch        = ""
+    $Asset       = ""
+    $InstallMode = ""
+    $ArchiveType = ""
     if ($Installed -and (Test-Path -LiteralPath $MetaPath -PathType Leaf)) {
         try {
             $Meta = Get-Content -LiteralPath $MetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($Meta.version)   { $Version = [string]$Meta.version }
-            if ($Meta.arch)      { $Arch    = [string]$Meta.arch }
-            if ($Meta.assetName) { $Asset   = [string]$Meta.assetName }
+            if ($Meta.version)     { $Version     = [string]$Meta.version }
+            if ($Meta.arch)        { $Arch        = [string]$Meta.arch }
+            if ($Meta.assetName)   { $Asset       = [string]$Meta.assetName }
+            if ($Meta.installMode) { $InstallMode = [string]$Meta.installMode }
+            if ($Meta.archiveType) { $ArchiveType = [string]$Meta.archiveType }
         } catch {}
     }
     if ($Installed -and [string]::IsNullOrWhiteSpace($Version)) { $Version = "detected" }
+    if ($Installed -and [string]::IsNullOrWhiteSpace($InstallMode)) {
+        $InstallMode = if ($ArchiveType -eq "standard-installer") { "standard" } else { "portable" }
+    }
 
-    $BinDirs  = @($Toolchain.BinSubDirs | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_) -or $_ -eq '.') { $InstallDir } else { Join-Path $InstallDir $_ } })
+    $SubDirs = [System.Collections.Generic.List[string]]::new()
+    foreach ($S in @($Toolchain.BinSubDirs)) { if (-not $SubDirs.Contains($S)) { $SubDirs.Add($S) } }
+    if ($Toolchain.ContainsKey('StandardBinSubDirs') -and $Toolchain.StandardBinSubDirs) {
+        foreach ($S in @($Toolchain.StandardBinSubDirs)) { if (-not $SubDirs.Contains($S)) { $SubDirs.Add($S) } }
+    }
+    $BinDirs  = @($SubDirs | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_) -or $_ -eq '.') { $InstallDir } else { Join-Path $InstallDir $_ } })
     $PathHits = @($BinDirs | Where-Object { Test-UserPathDirectory -Directory $_ })
     $HasReg   = Test-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $InstallDir
 
     return @{
-        Id         = $Toolchain.Id
-        Name       = $Toolchain.Name
-        InstallDir = $InstallDir
-        Installed  = $Installed
-        Version    = $Version
-        Arch       = $Arch
-        AssetName  = $Asset
-        HasDataDir = (Test-Path -LiteralPath (Join-Path $InstallDir "data") -PathType Container)
-        InUserPath = ($PathHits.Count -gt 0)
-        HasReg     = $HasReg
+        Id          = $Toolchain.Id
+        Name        = $Toolchain.Name
+        InstallDir  = $InstallDir
+        Installed   = $Installed
+        Version     = $Version
+        Arch        = $Arch
+        AssetName   = $Asset
+        InstallMode = $InstallMode
+        ArchiveType = $ArchiveType
+        HasDataDir  = (Test-Path -LiteralPath (Join-Path $InstallDir "data") -PathType Container)
+        InUserPath  = ($PathHits.Count -gt 0)
+        HasReg      = $HasReg
     }
 }
 
@@ -125,10 +232,12 @@ function Write-ToolchainMetadata {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
         [Parameter(Mandatory = $true)][string]$InstallDir,
-        [Parameter(Mandatory = $true)][hashtable]$Release
+        [Parameter(Mandatory = $true)][hashtable]$Release,
+        [string]$InstallMode = "portable"
     )
 
-    $MetaPath = Join-Path $InstallDir "toolchain-portable.json"
+    $MetaPath    = Join-Path $InstallDir "toolchain-portable.json"
+    $ArchiveType = if ($Release.ContainsKey('ArchiveType') -and $Release.ArchiveType) { [string]$Release.ArchiveType } else { "zip" }
     $Obj = [ordered]@{
         id          = $Toolchain.Id
         name        = $Toolchain.Name
@@ -136,7 +245,8 @@ function Write-ToolchainMetadata {
         arch        = $Release.Arch
         assetName   = $Release.AssetName
         downloadUrl = $Release.DownloadUrl
-        archiveType = "zip"
+        installMode = $InstallMode
+        archiveType = $ArchiveType
         updatedAt   = (Get-Date).ToString("o")
     }
     $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -169,16 +279,92 @@ function Ensure-ToolchainDataLayout {
 function Resolve-ToolchainEnvMap {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
-        [Parameter(Mandatory = $true)][string]$InstallDir
+        [Parameter(Mandatory = $true)][string]$InstallDir,
+        [string]$InstallMode = "portable"
     )
 
     $Map = [ordered]@{}
+    if ($InstallMode -ieq "standard") {
+        if ($Toolchain.ContainsKey('StandardEnv') -and $Toolchain.StandardEnv) {
+            foreach ($K in $Toolchain.StandardEnv.Keys) {
+                $Map[$K] = Expand-PtmTokens -Value ([string]$Toolchain.StandardEnv[$K]) -InstallDir $InstallDir
+            }
+        }
+        return $Map
+    }
+
     if ($Toolchain.ContainsKey('PortableEnv') -and $Toolchain.PortableEnv) {
         foreach ($K in $Toolchain.PortableEnv.Keys) {
             $Map[$K] = Expand-PtmTokens -Value ([string]$Toolchain.PortableEnv[$K]) -InstallDir $InstallDir
         }
     }
     return $Map
+}
+
+function Build-VisualStudioWorkloadArgs {
+    param(
+        [Parameter(Mandatory = $true)][string]$BaseSilentArgs,
+        [hashtable]$ResolvedConfig = $null
+    )
+
+    $Workloads = [System.Collections.Generic.List[string]]::new()
+    if ($ResolvedConfig -and $ResolvedConfig.Lists -and $ResolvedConfig.Lists.Contains('Workloads')) {
+        foreach ($W in $ResolvedConfig.Lists['Workloads']) {
+            $Clean = ([string]$W).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($Clean) -and -not $Workloads.Contains($Clean)) {
+                $Workloads.Add($Clean)
+            }
+        }
+    }
+
+    if ($Workloads.Count -eq 0) {
+        return @{ Args = $BaseSilentArgs; Workloads = @() }
+    }
+
+    $AddFlags = ($Workloads | ForEach-Object { "--add $_" }) -join ' '
+    return @{
+        Args      = "$BaseSilentArgs $AddFlags --includeRecommended"
+        Workloads = $Workloads.ToArray()
+    }
+}
+
+function Resolve-ToolchainPackage {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [string]$Version = "",
+        [string]$Arch = "x64",
+        [string]$InstallMode = "standard"
+    )
+
+    $WantStandard = ($InstallMode -ieq "standard")
+    $HasInstaller = ($Toolchain.ContainsKey('ResolveInstaller') -and $Toolchain.ResolveInstaller -is [scriptblock])
+    $HasPortable  = ($Toolchain.ContainsKey('Resolve') -and $Toolchain.Resolve -is [scriptblock])
+
+    if ($WantStandard) {
+        if ($HasInstaller) {
+            $Rel = & $Toolchain.ResolveInstaller -Version $Version -Arch $Arch
+            Assert-SilentInstallerAsset -AssetName $Rel.AssetName -SilentArgs ([string]$Rel.SilentArgs) -DownloadUrl $Rel.DownloadUrl
+            $Rel.InstallMode = "standard"
+            return $Rel
+        }
+        if (-not $HasPortable) {
+            throw "Toolchain '$($Toolchain.Id)' defines neither ResolveInstaller nor Resolve."
+        }
+    }
+
+    if (-not $HasPortable) {
+        throw "'$($Toolchain.Name)' does not support Portable mode. Use Standard mode ('--mode standard') for official silent installation to your chosen directory."
+    }
+
+    $Rel = & $Toolchain.Resolve -Version $Version -Arch $Arch
+    $ArchiveType = if ($Rel.ContainsKey('ArchiveType') -and $Rel.ArchiveType) { [string]$Rel.ArchiveType } else { "zip" }
+    if ($ArchiveType -eq "portable-installer") {
+        Assert-SilentPortableInstallerAsset -AssetName $Rel.AssetName -SilentPortableArgs ([string]$Rel.SilentPortableArgs) -DownloadUrl $Rel.DownloadUrl
+    } else {
+        Assert-PortableZipAsset -AssetName $Rel.AssetName -DownloadUrl $Rel.DownloadUrl
+    }
+    $Rel.InstallMode = "portable"
+    return $Rel
 }
 
 function Resolve-ToolchainZip {
@@ -188,9 +374,64 @@ function Resolve-ToolchainZip {
         [string]$Arch = "x64"
     )
 
-    $Rel = & $Toolchain.Resolve -Version $Version -Arch $Arch
-    Assert-PortableZipAsset -AssetName $Rel.AssetName -DownloadUrl $Rel.DownloadUrl
-    return $Rel
+    return (Resolve-ToolchainPackage -Toolchain $Toolchain -Version $Version -Arch $Arch -InstallMode "portable")
+}
+
+function Install-ToolchainOptionalTools {
+    <#
+    .SYNOPSIS
+        Installs optional companion toolchains (e.g. Node.js native addon
+        build tools: Python, CMake, Ninja, MinGW-w64) and wires native config links.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][string]$InstallDir,
+        [hashtable]$Config = $null,
+        [string]$Arch = "",
+        [string]$InstallMode = "",
+        [switch]$DryRun
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+    $OptIds = @(if ($Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains) { $Toolchain.OptionalToolchains })
+    if ($OptIds.Count -eq 0) { return @() }
+
+    $Processed = [System.Collections.Generic.List[string]]::new()
+    Write-Log "Processing optional companion toolchains for $($Toolchain.Name): $($OptIds -join ', ')..." "INFO"
+
+    foreach ($OptId in $OptIds) {
+        $OptTc = Find-PtmToolchain -Id $OptId
+        if (-not $OptTc) {
+            Write-Log "Optional toolchain '$OptId' not found in catalog (skipping)." "WARN"
+            continue
+        }
+        $OptInfo = Get-InstalledToolchainInfo -Toolchain $OptTc -Config $Config
+        if ($OptInfo.Installed) {
+            Write-Log "Optional toolchain '$($OptTc.Name)' already installed at '$($OptInfo.InstallDir)'." "INFO"
+            $Processed.Add("$OptId (existing)")
+        } else {
+            $null = Install-PortableToolchain -Toolchain $OptTc -Config $Config -Arch $Arch -InstallMode $InstallMode -DryRun:$DryRun
+            $Processed.Add($OptId)
+        }
+    }
+
+    # For Node.js, wire Python directly into npmrc for node-gyp
+    if ($Toolchain.Id -ieq 'nodejs') {
+        $PyTc = Find-PtmToolchain -Id 'python'
+        if ($PyTc) {
+            $PyDir = Get-ToolchainInstallDir -Toolchain $PyTc -Config $Config
+            $PyExe = Join-Path $PyDir 'python.exe'
+            $NpmRc = if ($InstallMode -ieq 'standard') { Join-Path $env:USERPROFILE '.npmrc' } else { Join-Path $InstallDir 'data\npmrc' }
+            if ($DryRun) {
+                Write-Host "    [DRY-RUN] Wire node-gyp python=$PyExe into '$NpmRc'" -ForegroundColor DarkGray
+            } elseif (Test-Path -LiteralPath $PyExe -PathType Leaf) {
+                $null = Merge-KeyValueFile -Path $NpmRc -Values ([ordered]@{ python = $PyExe }) -InstallDir $InstallDir -Delimiter "="
+                Write-Log "Configured node-gyp python='$PyExe' in '$NpmRc'." "SUCCESS"
+            }
+        }
+    }
+
+    return $Processed.ToArray()
 }
 
 function Install-PortableToolchain {
@@ -201,85 +442,327 @@ function Install-PortableToolchain {
         [string]$Version = "",
         [string]$Arch = "",
         [string]$Preset = "",
+        [string]$InstallMode = "",
         [switch]$IsUpdate,
         [switch]$SkipVerify,
         [switch]$AddContextMenu,
+        [switch]$RestoreConfig,
+        [switch]$ReinstallPackages,
+        [switch]$WithOptionalTools,
         [switch]$DryRun,
         [switch]$Force
     )
 
     if (-not $Config) { $Config = Get-ManagerConfig }
     $TcConfig   = Resolve-ToolchainConfiguration -ToolchainId $Toolchain.Id -Preset $Preset -ScriptRoot $Config.ScriptRoot
-    $UseArch    = if (-not [string]::IsNullOrWhiteSpace($Arch)) { $Arch } elseif (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.Arch)) { $TcConfig.Overrides.Arch } else { $Config.DefaultArch }
+    $UseArch    = if (-not [string]::IsNullOrWhiteSpace($Arch)) { $Arch } elseif (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.Arch)) { $TcConfig.Overrides.Arch } elseif (-not [string]::IsNullOrWhiteSpace($Config.DefaultArch)) { $Config.DefaultArch } else { Get-DetectedSystemArch }
     $UseVersion = if (-not [string]::IsNullOrWhiteSpace($Version)) { $Version } elseif (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.Version)) { $TcConfig.Overrides.Version } else { "" }
     $InstallDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
     $Existing   = Test-ToolchainInstalled -Toolchain $Toolchain -InstallDir $InstallDir
+    $DoOptTools = $WithOptionalTools -or ((Resolve-ConfigBool -Value ([string]$TcConfig.Overrides.InstallOptionalTools)) -eq $true)
+    $ModeInfo   = Resolve-EffectiveInstallMode -Toolchain $Toolchain -RequestedMode $InstallMode -TcConfig $TcConfig -Config $Config -StrictRequested:(-not [string]::IsNullOrWhiteSpace($InstallMode))
+    $EffMode    = $ModeInfo.EffectiveMode
 
-    Write-Log "Resolving official portable .zip for $($Toolchain.Name) ($UseArch)..." "INFO"
-    $Release = Resolve-ToolchainZip -Toolchain $Toolchain -Version $UseVersion -Arch $UseArch
+    if (-not [string]::IsNullOrWhiteSpace($ModeInfo.FallbackReason)) {
+        Write-Log "$($Toolchain.Name): $($ModeInfo.FallbackReason)." "INFO"
+    }
+
+    Write-Log "Resolving official $EffMode package for $($Toolchain.Name) ($UseArch)..." "INFO"
+    $Release         = Resolve-ToolchainPackage -Toolchain $Toolchain -Version $UseVersion -Arch $UseArch -InstallMode $EffMode
+    $ArchiveType     = if ($Release.ContainsKey('ArchiveType') -and $Release.ArchiveType) { [string]$Release.ArchiveType } else { "zip" }
+    $IsStdInstaller  = ($ArchiveType -eq "standard-installer")
+    $IsPortInstaller = ($ArchiveType -eq "portable-installer")
+    $IsAnyInstaller  = ($IsStdInstaller -or $IsPortInstaller)
+    $InstallerKind   = if ($Release.ContainsKey('InstallerKind') -and $Release.InstallerKind) { [string]$Release.InstallerKind } else { "EXE" }
+    $RequiresAdmin   = if ($Release.ContainsKey('RequiresAdmin')) { [bool]$Release.RequiresAdmin } else { $false }
+
+    $RawSilentArgs   = if ($IsStdInstaller) { [string]$Release.SilentArgs } elseif ($IsPortInstaller) { [string]$Release.SilentPortableArgs } else { "" }
+    $VsWorkloadList  = @()
+    if ($IsStdInstaller -and $Release.ContainsKey('SupportsWorkloads') -and $Release.SupportsWorkloads) {
+        $WsRes          = Build-VisualStudioWorkloadArgs -BaseSilentArgs $RawSilentArgs -ResolvedConfig $TcConfig
+        $RawSilentArgs  = $WsRes.Args
+        $VsWorkloadList = $WsRes.Workloads
+    }
 
     $ActionWord = if ($IsUpdate) { "Update" } else { "Install" }
     if ($DryRun) {
-        $EnvMap = Resolve-ToolchainEnvMap -Toolchain $Toolchain -InstallDir $InstallDir
+        $EnvMap      = Resolve-ToolchainEnvMap -Toolchain $Toolchain -InstallDir $InstallDir -InstallMode $EffMode
+        $ActiveBins  = if ($EffMode -eq "standard" -and $Toolchain.ContainsKey('StandardBinSubDirs') -and $Toolchain.StandardBinSubDirs) { $Toolchain.StandardBinSubDirs } else { $Toolchain.BinSubDirs }
         Write-Host ""
         Write-Host "  [DRY-RUN] $ActionWord $($Toolchain.Name) v$($Release.Version) ($($Release.Arch))" -ForegroundColor Yellow
-        Write-Host "    Portable ZIP : $($Release.AssetName)" -ForegroundColor DarkGray
+        if (-not [string]::IsNullOrWhiteSpace($ModeInfo.FallbackReason)) {
+            Write-Host "    Note         : $($ModeInfo.FallbackReason)" -ForegroundColor DarkYellow
+        }
+        if ($IsStdInstaller) {
+            $UacNote = if ($RequiresAdmin -and -not (Test-IsCurrentProcessElevated)) { " [requests UAC elevation]" } else { "" }
+            Write-Host "    Mode         : Standard — Official Silent $InstallerKind Installer$UacNote" -ForegroundColor DarkGray
+            Write-Host "    Installer    : $($Release.AssetName)" -ForegroundColor DarkGray
+            $PreviewArgs = (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $Release.AssetName
+            Write-Host "    Silent Args  : $PreviewArgs" -ForegroundColor DarkGray
+            if ($Release.ContainsKey('SupportsWorkloads') -and $Release.SupportsWorkloads) {
+                $WLabel = if ($VsWorkloadList.Count -gt 0) { $VsWorkloadList -join ', ' } else { '<core IDE/tools only — pass --preset or edit [Workloads] in config>' }
+                Write-Host "    Workloads    : $WLabel" -ForegroundColor DarkGray
+            }
+        } elseif ($IsPortInstaller) {
+            Write-Host "    Mode         : Portable — Official Silent Portable-Mode Installer" -ForegroundColor DarkGray
+            Write-Host "    Installer    : $($Release.AssetName)" -ForegroundColor DarkGray
+            Write-Host "    Silent Args  : $(Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir)" -ForegroundColor DarkGray
+        } else {
+            Write-Host "    Mode         : Portable — Official .zip Archive" -ForegroundColor DarkGray
+            Write-Host "    Portable ZIP : $($Release.AssetName)" -ForegroundColor DarkGray
+        }
         Write-Host "    Download URL : $($Release.DownloadUrl)" -ForegroundColor DarkGray
         Write-Host "    Checksum     : $(if ($Release.ExpectedHash) { $Release.ExpectedHash } else { '<upstream unsigned>' })" -ForegroundColor DarkGray
-        Write-Host "    Install Dir  : $InstallDir (preserves data\ on update)" -ForegroundColor DarkGray
-        Write-Host "    PATH Dirs    : $(($Toolchain.BinSubDirs | ForEach-Object { if ($_ -eq '.') { $InstallDir } else { Join-Path $InstallDir $_ } }) -join '; ')" -ForegroundColor DarkGray
+        $DirNote = if ($EffMode -eq "portable") { "(self-contained; preserves data\ on update)" } else { "(custom user target directory)" }
+        Write-Host "    Install Dir  : $InstallDir $DirNote" -ForegroundColor DarkGray
+        Write-Host "    PATH Dirs    : $(($ActiveBins | ForEach-Object { if ($_ -eq '.') { $InstallDir } else { Join-Path $InstallDir $_ } }) -join '; ')" -ForegroundColor DarkGray
         if ($EnvMap.Count -gt 0) {
             Write-Host "    Env Vars     : $(($EnvMap.Keys | ForEach-Object { "$_=$($EnvMap[$_])" }) -join ', ')" -ForegroundColor DarkGray
         }
-        $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig -DryRun
-        return @{ Success = $true; DryRun = $true; Release = $Release; InstallDir = $InstallDir }
+        $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig -InstallMode $EffMode -DryRun
+        if ($RestoreConfig) {
+            $null = Restore-ToolchainConfigurationBackup -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -InstallMode $EffMode -DryRun
+        }
+        if ($ReinstallPackages) {
+            $bks = @(Get-ToolchainConfigBackups -ToolchainId $Toolchain.Id -Config $Config)
+            if ($bks.Count -gt 0) {
+                $null = Invoke-ReinstallBackedUpPackages -Toolchain $Toolchain -InstallDir $InstallDir -BackupDir $bks[0].BackupDir -DryRun
+            }
+        }
+        if ($DoOptTools -and $Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains) {
+            $null = Install-ToolchainOptionalTools -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -Arch $UseArch -InstallMode $EffMode -DryRun
+        }
+        return @{ Success = $true; DryRun = $true; Release = $Release; InstallDir = $InstallDir; InstallMode = $EffMode }
     }
 
-    $ZipPath = Join-Path $env:TEMP "ptm-$($Toolchain.Id)-$($Release.Version)-$PID.zip"
+    $Ext = if ($IsStdInstaller -and $InstallerKind -eq "MSI") { ".msi" } elseif ($IsAnyInstaller) { ".exe" } else { ".zip" }
+    $TempFile = Join-Path $env:TEMP "ptm-$($Toolchain.Id)-$($Release.Version)-$PID$Ext"
     try {
         if (-not (Test-Path -LiteralPath $InstallDir)) {
             New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
         }
 
-        $null = Invoke-FileDownloadWithProgress -Uri $Release.DownloadUrl -OutFile $ZipPath -TaskLabel "Downloading"
+        $null = Invoke-FileDownloadWithProgress -Uri $Release.DownloadUrl -OutFile $TempFile -TaskLabel "Downloading" `
+            -AllowSilentInstaller:$IsStdInstaller -AllowSilentPortableInstaller:$IsPortInstaller
 
-        $DoVerify = (-not $SkipVerify) -and ((Resolve-ConfigBool -Value $Config.VerifyChecksum) -ne $false)
+        $DoVerify = $IsPortInstaller -or ((-not $SkipVerify) -and ((Resolve-ConfigBool -Value $Config.VerifyChecksum) -ne $false))
         if ($DoVerify -and -not [string]::IsNullOrWhiteSpace($Release.ExpectedHash)) {
-            if (-not (Test-FileChecksum -FilePath $ZipPath -ExpectedHash $Release.ExpectedHash)) {
+            if (-not (Test-FileChecksum -FilePath $TempFile -ExpectedHash $Release.ExpectedHash)) {
                 throw "Checksum verification failed for '$($Release.AssetName)'. Aborting."
             }
+        } elseif ($IsPortInstaller) {
+            throw "Silent portable-mode installer '$($Release.AssetName)' requires a valid upstream checksum."
         } elseif ($DoVerify) {
-            Write-Log "Upstream release for '$($Toolchain.Id)' did not publish a checksum; verified PKZIP structure." "WARN"
+            $HeaderKind = if ($IsAnyInstaller) { "Windows PE/MSI header" } else { "PKZIP structure" }
+            Write-Log "Upstream release for '$($Toolchain.Id)' did not publish a checksum; verified $HeaderKind." "WARN"
         }
 
-        if ($Existing) {
-            $null = Stop-ProcessesInDir -InstallDir $InstallDir
-            $Preserve = if ($Toolchain.ContainsKey('PreserveNames') -and $Toolchain.PreserveNames) { $Toolchain.PreserveNames } else { @("data", "toolchain-portable.json") }
-            $null = Clear-ToolchainRuntimePayload -InstallDir $InstallDir -PreserveNames $Preserve
+        if ($IsStdInstaller) {
+            if ($Release.ContainsKey('SupportsWorkloads') -and $Release.SupportsWorkloads) {
+                $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
+            }
+            $SavedEnv = @{}
+            if ($Release.ContainsKey('InstallEnv') -and $Release.InstallEnv) {
+                foreach ($EK in $Release.InstallEnv.Keys) {
+                    $SavedEnv[$EK] = [Environment]::GetEnvironmentVariable($EK, "Process")
+                    [Environment]::SetEnvironmentVariable($EK, (Expand-PtmTokens -Value ([string]$Release.InstallEnv[$EK]) -InstallDir $InstallDir), "Process")
+                }
+            }
+            try {
+                $ExpandedArgs = (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $TempFile
+                $LaunchExe    = if ($InstallerKind -eq "MSI") { "msiexec.exe" } else { $TempFile }
+                $NeedUac      = $RequiresAdmin -and (-not (Test-IsCurrentProcessElevated))
+
+                Write-Log "Running official silent $InstallerKind installer: '$LaunchExe' $ExpandedArgs" "INFO"
+                $StartParams = @{
+                    FilePath     = $LaunchExe
+                    ArgumentList = $ExpandedArgs
+                    Wait         = $true
+                    PassThru     = $true
+                }
+                if ($NeedUac) {
+                    Write-Log "Requesting Windows UAC elevation for official $InstallerKind installer..." "INFO"
+                    $StartParams["Verb"] = "RunAs"
+                } else {
+                    $StartParams["NoNewWindow"] = $true
+                }
+                $Proc = Start-Process @StartParams
+                $Code = if ($null -ne $Proc) { [int]$Proc.ExitCode } else { 0 }
+                if ($Code -notin @(0, 3010, 1641)) {
+                    throw "Official silent installer '$($Release.AssetName)' exited with code $Code."
+                }
+                if ($Code -in @(3010, 1641)) {
+                    Write-Log "Installer succeeded (exit code $Code — reboot recommended to finalize components)." "WARN"
+                }
+            } finally {
+                foreach ($EK in $SavedEnv.Keys) {
+                    [Environment]::SetEnvironmentVariable($EK, $SavedEnv[$EK], "Process")
+                }
+            }
+        } elseif ($IsPortInstaller) {
+            $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
+            $SavedEnv = @{}
+            if ($Release.ContainsKey('InstallEnv') -and $Release.InstallEnv) {
+                foreach ($EK in $Release.InstallEnv.Keys) {
+                    $SavedEnv[$EK] = [Environment]::GetEnvironmentVariable($EK, "Process")
+                    [Environment]::SetEnvironmentVariable($EK, (Expand-PtmTokens -Value ([string]$Release.InstallEnv[$EK]) -InstallDir $InstallDir), "Process")
+                }
+            }
+            try {
+                $ExpandedArgs = Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir
+                Write-Log "Running silent portable-mode installer: '$($Release.AssetName)' $ExpandedArgs" "INFO"
+                $Proc = Start-Process -FilePath $TempFile -ArgumentList $ExpandedArgs -Wait -NoNewWindow -PassThru
+                if ($null -ne $Proc -and $Proc.ExitCode -ne 0) {
+                    throw "Silent portable-mode installer exited with code $($Proc.ExitCode)."
+                }
+            } finally {
+                foreach ($EK in $SavedEnv.Keys) {
+                    [Environment]::SetEnvironmentVariable($EK, $SavedEnv[$EK], "Process")
+                }
+            }
+        } else {
+            if ($Existing) {
+                $null = Stop-ProcessesInDir -InstallDir $InstallDir
+                $Preserve = if ($Toolchain.ContainsKey('PreserveNames') -and $Toolchain.PreserveNames) { $Toolchain.PreserveNames } else { @("data", "toolchain-portable.json") }
+                $null = Clear-ToolchainRuntimePayload -InstallDir $InstallDir -PreserveNames $Preserve
+            }
+
+            $StripTop = if ($Toolchain.ContainsKey('StripSingleTopDir')) { [bool]$Toolchain.StripSingleTopDir } else { $true }
+            $null     = Expand-ZipWithProgress -ZipPath $TempFile -DestinationPath $InstallDir -StripSingleTopDir:$StripTop -PreserveData:([bool]$Existing) -TaskLabel "Extracting"
         }
 
-        $StripTop = if ($Toolchain.ContainsKey('StripSingleTopDir')) { [bool]$Toolchain.StripSingleTopDir } else { $true }
-        $null     = Expand-ZipWithProgress -ZipPath $ZipPath -DestinationPath $InstallDir -StripSingleTopDir:$StripTop -PreserveData:([bool]$Existing) -TaskLabel "Extracting"
+        if ($EffMode -eq "portable" -or ($Release.ContainsKey('SupportsWorkloads') -and $Release.SupportsWorkloads)) {
+            $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
+        }
+        Write-ToolchainMetadata -Toolchain $Toolchain -InstallDir $InstallDir -Release $Release -InstallMode $EffMode
 
-        $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
-        Write-ToolchainMetadata -Toolchain $Toolchain -InstallDir $InstallDir -Release $Release
+        # Optional restore of backed-up configuration (with automatic path remapping!)
+        $RestoredBackupDir = ""
+        if ($RestoreConfig) {
+            $Res = Restore-ToolchainConfigurationBackup -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -InstallMode $EffMode
+            if ($Res.BackupDir) { $RestoredBackupDir = $Res.BackupDir }
+        }
 
-        # Optional toolchain-specific post-install hook (e.g. Python ensurepip, Git gitconfig, .NET NuGet.Config)
-        if ($Toolchain.ContainsKey('PostInstall') -and $Toolchain.PostInstall -is [scriptblock]) {
+        # Optional toolchain-specific post-install hook (portable bootstrap steps)
+        if ($EffMode -eq "portable" -and $Toolchain.ContainsKey('PostInstall') -and $Toolchain.PostInstall -is [scriptblock]) {
             & $Toolchain.PostInstall -InstallDir $InstallDir -Release $Release
         }
 
-        # Wire User PATH, Portable Env, HKCU Registry & optional Context Menu
-        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $InstallDir -Version $Release.Version -Arch $Release.Arch -Preset $Preset -AddContextMenu:$AddContextMenu
+        # Wire User PATH, Env, Official HKCU Registry & optional Context Menu
+        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $InstallDir -Version $Release.Version -Arch $Release.Arch -Preset $Preset -InstallMode $EffMode -AddContextMenu:$AddContextMenu
 
-        Write-Log "$ActionWord completed: $($Toolchain.Name) v$($Release.Version) at '$InstallDir'." "SUCCESS"
-        return @{ Success = $true; DryRun = $false; Release = $Release; InstallDir = $InstallDir }
+        # Optional clean reinstall of packages captured during migration backup
+        if ($ReinstallPackages) {
+            if ([string]::IsNullOrWhiteSpace($RestoredBackupDir)) {
+                $bks = @(Get-ToolchainConfigBackups -ToolchainId $Toolchain.Id -Config $Config)
+                if ($bks.Count -gt 0) { $RestoredBackupDir = $bks[0].BackupDir }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($RestoredBackupDir)) {
+                $null = Invoke-ReinstallBackedUpPackages -Toolchain $Toolchain -InstallDir $InstallDir -BackupDir $RestoredBackupDir
+            }
+        }
+
+        # Optional companion toolchains (e.g. Node.js native build tools)
+        if ($DoOptTools -and $Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains) {
+            $null = Install-ToolchainOptionalTools -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config -Arch $UseArch -InstallMode $EffMode
+        }
+
+        $Verify = Test-ToolchainInstallVerification -Toolchain $Toolchain -InstallDir $InstallDir -InstallMode $EffMode
+        Write-Log "$ActionWord completed [$EffMode]: $($Toolchain.Name) v$($Release.Version) at '$InstallDir' ($($Verify.Summary))." "SUCCESS"
+        return @{ Success = $true; DryRun = $false; Release = $Release; InstallDir = $InstallDir; InstallMode = $EffMode; Verification = $Verify }
     }
     finally {
-        if (Test-Path -LiteralPath $ZipPath) {
-            Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $TempFile) {
+            Remove-Item -LiteralPath $TempFile -Force -ErrorAction SilentlyContinue
         }
     }
+}
+
+function Test-ToolchainInstallVerification {
+    <#
+    .SYNOPSIS
+        Post-install verification checking that expected binaries, registry entries
+        (installer-managed in Standard mode; HKCU-managed in Portable mode), and
+        PATH wiring are actually in place.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][string]$InstallDir,
+        [string]$InstallMode = "standard"
+    )
+
+    $CleanDir = $InstallDir.Trim().Trim('"').TrimEnd('\')
+    $FilesOk  = Test-ToolchainInstalled -Toolchain $Toolchain -InstallDir $CleanDir
+    $RegOk    = $false
+
+    if ($InstallMode -ieq "portable") {
+        $RegOk = Test-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $CleanDir
+    } else {
+        # In Standard mode, verify the official installer's own ARP entry or App Paths registration
+        if (Test-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $CleanDir) {
+            $RegOk = $true
+        } else {
+            $Arp = @(Get-WindowsUninstallEntries | Where-Object { Test-UninstallEntryMatchesToolchain -Entry $_ -Toolchain $Toolchain })
+            $RegOk = ($Arp.Count -gt 0)
+        }
+    }
+
+    $ActiveBins = if ($InstallMode -ieq "standard" -and $Toolchain.ContainsKey('StandardBinSubDirs') -and $Toolchain.StandardBinSubDirs) { $Toolchain.StandardBinSubDirs } else { $Toolchain.BinSubDirs }
+    $PathOk = $false
+    foreach ($Sub in @($ActiveBins)) {
+        $Dir = if ([string]::IsNullOrWhiteSpace($Sub) -or $Sub -eq '.') { $CleanDir } else { Join-Path $CleanDir $Sub }
+        if ((Test-UserPathDirectory -Directory $Dir) -or (([Environment]::GetEnvironmentVariable("Path", "Machine")) -imatch ([regex]::Escape($Dir)))) {
+            $PathOk = $true
+            break
+        }
+    }
+
+    $Summary = "Files=$(if ($FilesOk) { 'OK' } else { 'MISSING' }), Registry=$(if ($RegOk) { 'OK' } else { 'none' }), PATH=$(if ($PathOk) { 'OK' } else { 'unwired' })"
+    if (-not $FilesOk) {
+        Write-Log "Post-install verification warning for $($Toolchain.Name) at '$CleanDir': $Summary" "WARN"
+    } else {
+        Write-Log "Post-install verified [$InstallMode] for $($Toolchain.Name): $Summary" "INFO"
+    }
+    return @{ FilesOk = $FilesOk; RegistryOk = $RegOk; PathOk = $PathOk; Summary = $Summary }
+}
+
+function Test-ToolchainUninstallVerification {
+    <#
+    .SYNOPSIS
+        Post-uninstall verification checking that target files/executables and
+        associated registry/ARP pointers were cleanly removed.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [string]$InstallDir = "",
+        [switch]$RegistryOnly
+    )
+
+    $CleanDir   = if (-not [string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir.Trim().Trim('"').TrimEnd('\') } else { "" }
+    $FilesClean = if ($RegistryOnly -or [string]::IsNullOrWhiteSpace($CleanDir)) {
+        $true
+    } else {
+        (-not (Test-ToolchainInstalled -Toolchain $Toolchain -InstallDir $CleanDir))
+    }
+
+    $RegClean = $true
+    if (-not [string]::IsNullOrWhiteSpace($CleanDir)) {
+        if (Test-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $CleanDir) { $RegClean = $false }
+        $LeftArp = @(Get-WindowsUninstallEntries | Where-Object {
+            (Test-UninstallEntryMatchesToolchain -Entry $_ -Toolchain $Toolchain) -and
+            (-not [string]::IsNullOrWhiteSpace($_.InstallLocation)) -and
+            ($_.InstallLocation.TrimEnd('\').Equals($CleanDir, [System.StringComparison]::OrdinalIgnoreCase))
+        })
+        if ($LeftArp.Count -gt 0) { $RegClean = $false }
+    }
+
+    $Summary = "Files=$(if ($FilesClean) { 'REMOVED' } else { 'REMAINING' }), Registry=$(if ($RegClean) { 'CLEAN' } else { 'RESIDUAL' })"
+    if (-not $FilesClean -or -not $RegClean) {
+        Write-Log "Post-uninstall verification notice for $($Toolchain.Name): $Summary" "WARN"
+    } else {
+        Write-Log "Post-uninstall verified for $($Toolchain.Name): $Summary" "INFO"
+    }
+    return @{ FilesClean = $FilesClean; RegistryClean = $RegClean; Summary = $Summary }
 }
 
 function Configure-PortableToolchain {
@@ -290,6 +773,7 @@ function Configure-PortableToolchain {
         [string]$Version = "",
         [string]$Arch = "",
         [string]$Preset = "",
+        [string]$InstallMode = "",
         [switch]$AddContextMenu,
         [switch]$DryRun
     )
@@ -300,7 +784,16 @@ function Configure-PortableToolchain {
     $Info       = Get-InstalledToolchainInfo -Toolchain $Toolchain -Config $Config -OverrideDir $InstallDir
     $UseVer     = if (-not [string]::IsNullOrWhiteSpace($Version)) { $Version } else { $Info.Version }
     $UseArch    = if (-not [string]::IsNullOrWhiteSpace($Arch)) { $Arch } else { $Info.Arch }
-    $EnvMap     = Resolve-ToolchainEnvMap -Toolchain $Toolchain -InstallDir $InstallDir
+    $EffMode    = if (-not [string]::IsNullOrWhiteSpace($InstallMode)) {
+        $InstallMode.Trim().ToLowerInvariant()
+    } elseif (-not [string]::IsNullOrWhiteSpace($Info.InstallMode)) {
+        $Info.InstallMode
+    } else {
+        (Resolve-EffectiveInstallMode -Toolchain $Toolchain -TcConfig $TcConfig -Config $Config).EffectiveMode
+    }
+
+    $EnvMap     = Resolve-ToolchainEnvMap -Toolchain $Toolchain -InstallDir $InstallDir -InstallMode $EffMode
+    $ActiveBins = if ($EffMode -eq "standard" -and $Toolchain.ContainsKey('StandardBinSubDirs') -and $Toolchain.StandardBinSubDirs) { $Toolchain.StandardBinSubDirs } else { $Toolchain.BinSubDirs }
 
     $DoPath   = if (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.AutoAddPath))        { (Resolve-ConfigBool -Value $TcConfig.Overrides.AutoAddPath) -ne $false }        else { (Resolve-ConfigBool -Value $Config.AutoAddPath) -ne $false }
     $DoEnv    = if (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.AutoSetPortableEnv)) { (Resolve-ConfigBool -Value $TcConfig.Overrides.AutoSetPortableEnv) -ne $false } else { (Resolve-ConfigBool -Value $Config.AutoSetPortableEnv) -ne $false }
@@ -308,16 +801,19 @@ function Configure-PortableToolchain {
     $DoCtx    = $AddContextMenu -or $(if (-not [string]::IsNullOrWhiteSpace($TcConfig.Overrides.AutoAddContextMenu)) { (Resolve-ConfigBool -Value $TcConfig.Overrides.AutoAddContextMenu) -eq $true } else { (Resolve-ConfigBool -Value $Config.AutoAddContextMenu) -eq $true })
 
     if ($DryRun) {
-        Write-Host "  [DRY-RUN] Configure $($Toolchain.Name) at '$InstallDir'" -ForegroundColor Yellow
-        Write-Host "    Ensure data\ layout, User PATH=$DoPath, Official HKCU Reg=$DoReg & $($EnvMap.Count) portable env var(s)." -ForegroundColor DarkGray
-        $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig -DryRun
+        $RegLabel = if ($EffMode -eq "portable") { "$DoReg (HKCU Portable)" } else { "installer-managed (Standard)" }
+        Write-Host "  [DRY-RUN] Configure $($Toolchain.Name) [$EffMode] at '$InstallDir'" -ForegroundColor Yellow
+        Write-Host "    User PATH=$DoPath, Registry=$RegLabel, Env Vars=$($EnvMap.Count)." -ForegroundColor DarkGray
+        $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig -InstallMode $EffMode -DryRun
         return $true
     }
 
-    $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
+    if ($EffMode -eq "portable") {
+        $null = Ensure-ToolchainDataLayout -Toolchain $Toolchain -InstallDir $InstallDir
+    }
 
     if ($DoPath) {
-        foreach ($Sub in $Toolchain.BinSubDirs) {
+        foreach ($Sub in $ActiveBins) {
             $Dir = if ([string]::IsNullOrWhiteSpace($Sub) -or $Sub -eq '.') { $InstallDir } else { Join-Path $InstallDir $Sub }
             if (Test-Path -LiteralPath $Dir -PathType Container) {
                 $null = Add-UserPathDirectory -Directory $Dir -AlsoUpdateProcessPath
@@ -329,17 +825,20 @@ function Configure-PortableToolchain {
         $null = Set-ToolchainEnvMap -EnvMap $EnvMap
     }
 
-    if ($DoReg) {
-        $null = Add-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $InstallDir -Version $UseVer -Arch $UseArch
+    # Registry keys are managed by Toolchain Manager ONLY in Portable mode;
+    # in Standard mode, the official vendor installer registers its own keys.
+    if ($DoReg -and $EffMode -eq "portable") {
+        $null = Add-OfficialToolchainRegistry -Toolchain $Toolchain -InstallDir $InstallDir -Version $UseVer -Arch $UseArch -InstallMode $EffMode
     }
 
     # Apply per-toolchain opt-in profiles (profiles\<id>\*.ini) + personal config\toolchains\<id>.ini
-    $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig
+    $null = Invoke-ApplyToolchainConfiguration -Toolchain $Toolchain -InstallDir $InstallDir -ResolvedConfig $TcConfig -InstallMode $EffMode
 
     if ($DoCtx) {
-        $IconPath = Join-Path $InstallDir $Toolchain.CheckExe
-        $BinDir   = if ($Toolchain.BinSubDirs -and $Toolchain.BinSubDirs.Count -gt 0 -and $Toolchain.BinSubDirs[0] -ne '.') {
-            Join-Path $InstallDir $Toolchain.BinSubDirs[0]
+        $IconExe  = if ($EffMode -eq "standard" -and $Toolchain.ContainsKey('StandardCheckExe') -and $Toolchain.StandardCheckExe) { $Toolchain.StandardCheckExe } else { $Toolchain.CheckExe }
+        $IconPath = Join-Path $InstallDir $IconExe
+        $BinDir   = if ($ActiveBins -and $ActiveBins.Count -gt 0 -and $ActiveBins[0] -ne '.') {
+            Join-Path $InstallDir $ActiveBins[0]
         } else { $InstallDir }
         $CmdLine  = "cmd.exe /s /k `"set `"PATH=$BinDir;%PATH%`" && cd /d `"%V`" && title $($Toolchain.Name)`""
         $null     = Add-ToolchainContextMenu -RegistryKey $Toolchain.FolderName -MenuLabel "Open $($Toolchain.Name) Prompt Here" -IconPath $IconPath -CommandLine $CmdLine
@@ -378,8 +877,178 @@ function Uninstall-PortableToolchain {
         $null = Remove-FolderWithProgress -FolderPath $InstallDir
     }
 
-    Write-Log "Uninstall completed for $($Toolchain.Name) at '$InstallDir' (RegistryOnly=$($RegistryOnly.IsPresent))." "SUCCESS"
+    $Verify = Test-ToolchainUninstallVerification -Toolchain $Toolchain -InstallDir $InstallDir -RegistryOnly:$RegistryOnly
+    Write-Log "Uninstall completed for $($Toolchain.Name) at '$InstallDir' ($($Verify.Summary))." "SUCCESS"
     return $true
+}
+
+function Invoke-ExternalUninstallProcess {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$UninstallCmd,
+        [bool]$RequiresAdmin = $false,
+        [string]$Label = "uninstaller"
+    )
+
+    $FilePath = [string]$UninstallCmd.FilePath
+    $ArgStr   = [string]$UninstallCmd.Arguments
+    $NeedUac  = $RequiresAdmin -and (-not (Test-IsCurrentProcessElevated))
+
+    $StartParams = @{
+        FilePath = $FilePath
+        Wait     = $true
+        PassThru = $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ArgStr)) { $StartParams["ArgumentList"] = $ArgStr }
+    if ($NeedUac) {
+        Write-Log "Requesting Windows UAC elevation to run machine-scoped $Label..." "INFO"
+        $StartParams["Verb"] = "RunAs"
+    } else {
+        $StartParams["NoNewWindow"] = $true
+    }
+
+    $Proc = Start-Process @StartParams
+    $Code = if ($null -ne $Proc) { [int]$Proc.ExitCode } else { 0 }
+
+    # MSI exit codes: 0 = success, 3010 = success (reboot required), 1641 = reboot initiated, 1605 = already uninstalled
+    $OkCodes = if ($UninstallCmd.Kind -eq "MSI") { @(0, 3010, 1641, 1605) } else { @(0, 3010) }
+    if ($Code -notin $OkCodes) {
+        throw "Uninstaller '$($UninstallCmd.Display)' exited with code $Code."
+    }
+    return $Code
+}
+
+function Uninstall-ToolchainInstallation {
+    <#
+    .SYNOPSIS
+        Uninstalls a single discovered installation of ANY type:
+        Portable, WindowsMSI, WindowsInstaller, Winget, Scoop, Chocolatey, or ExternalPath.
+        Optionally saves internal configs + package list (never node_modules/venvs) first.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][hashtable]$Installation,
+        [hashtable]$Config = $null,
+        [switch]$SaveConfig,
+        [switch]$RegistryOnly,
+        [switch]$DryRun
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+    $Type    = [string]$Installation.Type
+    $Scope   = [string]$Installation.Scope
+    $Disp    = [string]$Installation.DisplayName
+    $Loc     = [string]$Installation.InstallDir
+    $NeedAdm = [bool]$Installation.RequiresAdmin
+
+    if ($SaveConfig) {
+        $null = Backup-ToolchainConfiguration -Toolchain $Toolchain -Installation $Installation -Config $Config -DryRun:$DryRun
+    }
+
+    if ($DryRun) {
+        $AdmNote = if ($NeedAdm -and -not (Test-IsCurrentProcessElevated)) { " [requires UAC elevation]" } else { "" }
+        Write-Host "  [DRY-RUN] Uninstall [$Type / $Scope] $Disp (v$($Installation.Version))$AdmNote" -ForegroundColor Yellow
+        if (-not [string]::IsNullOrWhiteSpace($Loc)) {
+            Write-Host "    Location : $Loc" -ForegroundColor DarkGray
+        }
+        Write-Host "    Method   : $($Installation.UninstallMethod)" -ForegroundColor DarkGray
+        return $true
+    }
+
+    switch ($Type) {
+        "Portable" {
+            return (Uninstall-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $Loc -RegistryOnly:$RegistryOnly)
+        }
+        { $_ -in @("WindowsMSI", "WindowsInstaller", "Winget", "Scoop", "Chocolatey") } {
+            if ($RegistryOnly) {
+                if (-not [string]::IsNullOrWhiteSpace($Loc)) {
+                    $null = Remove-ToolchainRegistryForDir -ToolchainId $Toolchain.Id -InstallDir $Loc
+                    $null = Remove-UserPathEntry -TargetDir $Loc
+                }
+                Write-Log "RegistryOnly mode: skipped external uninstaller for '$Disp'." "INFO"
+                return $true
+            }
+            if (-not $Installation.UninstallCmd) {
+                throw "No uninstall command found for '$Disp'."
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Loc) -and (Test-Path -LiteralPath $Loc -PathType Container)) {
+                $null = Stop-ProcessesInDir -InstallDir $Loc
+            }
+            $Code = Invoke-ExternalUninstallProcess -UninstallCmd $Installation.UninstallCmd -RequiresAdmin:$NeedAdm -Label "$Disp ($Type)"
+            if (-not [string]::IsNullOrWhiteSpace($Loc)) {
+                $null = Remove-ToolchainRegistryForDir -ToolchainId $Toolchain.Id -InstallDir $Loc
+                $null = Remove-UserPathEntry -TargetDir $Loc
+                $EnvNames = if ($Toolchain.ContainsKey('PortableEnv') -and $Toolchain.PortableEnv) { @($Toolchain.PortableEnv.Keys) } else { @() }
+                $FlagVars = if ($Toolchain.ContainsKey('PortableFlagEnv') -and $Toolchain.PortableFlagEnv) { $Toolchain.PortableFlagEnv } else { @{} }
+                $null = Remove-ToolchainEnvVarsForDir -InstallDir $Loc -EnvNames $EnvNames -FlagVars $FlagVars
+            }
+            $Verify  = Test-ToolchainUninstallVerification -Toolchain $Toolchain -InstallDir $Loc
+            $RebNote = if ($Code -eq 3010) { " (reboot recommended)" } else { "" }
+            Write-Log "Uninstalled [$Type] '$Disp'$RebNote ($($Verify.Summary))." "SUCCESS"
+            return $true
+        }
+        "ExternalPath" {
+            if (-not [string]::IsNullOrWhiteSpace($Loc)) {
+                $null = Remove-ToolchainRegistryForDir -ToolchainId $Toolchain.Id -InstallDir $Loc
+                $null = Remove-UserPathEntry -TargetDir $Loc
+                $EnvNames = if ($Toolchain.ContainsKey('PortableEnv') -and $Toolchain.PortableEnv) { @($Toolchain.PortableEnv.Keys) } else { @() }
+                $FlagVars = if ($Toolchain.ContainsKey('PortableFlagEnv') -and $Toolchain.PortableFlagEnv) { $Toolchain.PortableFlagEnv } else { @{} }
+                $null = Remove-ToolchainEnvVarsForDir -InstallDir $Loc -EnvNames $EnvNames -FlagVars $FlagVars
+
+                if (-not $RegistryOnly) {
+                    if (Test-IsSystemProtectedDirectory -Directory $Loc) {
+                        Write-Log "Protected system directory '$Loc' was NOT auto-deleted; remove via Windows Settings -> Installed apps or manually if still present." "WARN"
+                    } else {
+                        $null = Stop-ProcessesInDir -InstallDir $Loc
+                        $null = Remove-FolderWithProgress -FolderPath $Loc
+                    }
+                }
+            }
+            Write-Log "Cleaned external PATH installation '$Disp' at '$Loc'." "SUCCESS"
+            return $true
+        }
+        default {
+            throw "Unsupported installation type '$Type' for '$Disp'."
+        }
+    }
+}
+
+function Uninstall-AllToolchainInstallations {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [hashtable]$Config = $null,
+        [string]$TargetDir = "",
+        [switch]$SaveConfig,
+        [switch]$PortableOnly,
+        [switch]$RegistryOnly,
+        [switch]$DryRun
+    )
+
+    if (-not $Config) { $Config = Get-ManagerConfig }
+
+    if ($PortableOnly) {
+        if ($SaveConfig) {
+            $pDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
+            $null = Backup-ToolchainConfiguration -Toolchain $Toolchain -Installation @{ Type = 'Portable'; InstallDir = $pDir } -Config $Config -DryRun:$DryRun
+        }
+        return (Uninstall-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $TargetDir -RegistryOnly:$RegistryOnly -DryRun:$DryRun)
+    }
+
+    $AllFound = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $Config -TargetDir $TargetDir)
+    if ($AllFound.Count -eq 0) {
+        Write-Log "No existing installations (portable, system, Winget, Scoop, Chocolatey, or PATH) detected for $($Toolchain.Name)." "WARN"
+        return $false
+    }
+
+    $RemovedCount = 0
+    $BackedUpOnce = $false
+    foreach ($Inst in $AllFound) {
+        $DoBackupThis = $SaveConfig -and (-not $BackedUpOnce)
+        $Ok = Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $Inst -Config $Config -SaveConfig:$DoBackupThis -RegistryOnly:$RegistryOnly -DryRun:$DryRun
+        if ($DoBackupThis) { $BackedUpOnce = $true }
+        if ($Ok) { $RemovedCount++ }
+    }
+    Write-Log "Processed $RemovedCount/$($AllFound.Count) installation(s) of $($Toolchain.Name)." "SUCCESS"
+    return ($RemovedCount -gt 0)
 }
 
 function Export-ToolchainManifest {

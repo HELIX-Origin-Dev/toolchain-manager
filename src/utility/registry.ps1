@@ -151,12 +151,24 @@ function Add-OfficialToolchainRegistry {
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
         [Parameter(Mandatory = $true)][string]$InstallDir,
         [string]$Version = "unknown",
-        [string]$Arch = "x64"
+        [string]$Arch = "x64",
+        [string]$InstallMode = ""
     )
 
     $CleanDir  = $InstallDir.Trim().Trim('"').TrimEnd('\')
-    $AppExes   = if ($Toolchain.ContainsKey('AppPathExes') -and $Toolchain.AppPathExes) { $Toolchain.AppPathExes } else { @($Toolchain.CheckExe) }
-    $ExtraDirs = @($Toolchain.BinSubDirs | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_) -or $_ -eq '.') { $CleanDir } else { Join-Path $CleanDir $_ } } | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+    $AppExes   = [System.Collections.Generic.List[string]]::new()
+    $BaseExes  = if ($Toolchain.ContainsKey('AppPathExes') -and $Toolchain.AppPathExes) { @($Toolchain.AppPathExes) } else { @($Toolchain.CheckExe) }
+    foreach ($E in $BaseExes) { if (-not [string]::IsNullOrWhiteSpace($E) -and -not $AppExes.Contains($E)) { $AppExes.Add($E) } }
+    if ($Toolchain.ContainsKey('StandardCheckExe') -and -not [string]::IsNullOrWhiteSpace($Toolchain.StandardCheckExe) -and -not $AppExes.Contains($Toolchain.StandardCheckExe)) {
+        $AppExes.Add($Toolchain.StandardCheckExe)
+    }
+
+    $SubDirs = [System.Collections.Generic.List[string]]::new()
+    foreach ($S in @($Toolchain.BinSubDirs)) { if (-not $SubDirs.Contains($S)) { $SubDirs.Add($S) } }
+    if ($Toolchain.ContainsKey('StandardBinSubDirs') -and $Toolchain.StandardBinSubDirs) {
+        foreach ($S in @($Toolchain.StandardBinSubDirs)) { if (-not $SubDirs.Contains($S)) { $SubDirs.Add($S) } }
+    }
+    $ExtraDirs = @($SubDirs | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_) -or $_ -eq '.') { $CleanDir } else { Join-Path $CleanDir $_ } } | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
 
     $Written = 0
     foreach ($RelExe in $AppExes) {
@@ -184,7 +196,12 @@ function Test-OfficialToolchainRegistry {
     )
 
     $CleanDir = $InstallDir.Trim().Trim('"').TrimEnd('\')
-    $AppExes  = if ($Toolchain.ContainsKey('AppPathExes') -and $Toolchain.AppPathExes) { $Toolchain.AppPathExes } else { @($Toolchain.CheckExe) }
+    $AppExes  = [System.Collections.Generic.List[string]]::new()
+    $BaseExes = if ($Toolchain.ContainsKey('AppPathExes') -and $Toolchain.AppPathExes) { @($Toolchain.AppPathExes) } else { @($Toolchain.CheckExe) }
+    foreach ($E in $BaseExes) { if (-not [string]::IsNullOrWhiteSpace($E) -and -not $AppExes.Contains($E)) { $AppExes.Add($E) } }
+    if ($Toolchain.ContainsKey('StandardCheckExe') -and -not [string]::IsNullOrWhiteSpace($Toolchain.StandardCheckExe) -and -not $AppExes.Contains($Toolchain.StandardCheckExe)) {
+        $AppExes.Add($Toolchain.StandardCheckExe)
+    }
 
     foreach ($RelExe in $AppExes) {
         if ([string]::IsNullOrWhiteSpace($RelExe)) { continue }

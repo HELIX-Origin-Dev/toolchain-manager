@@ -1,13 +1,14 @@
 ﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
-    Unified PowerShell 7 CLI dispatcher and interactive TUI for Portable Toolchain Manager.
+    Unified PowerShell 7 CLI dispatcher and interactive TUI for Toolchain Manager.
 .DESCRIPTION
     Backed by src\core\catalog.ps1 (auto-discovering src\toolchains\*.ps1 & custom\*.ps1).
     - No flags: launches the compact, flicker-free PowerShell 7 TUI with '/' live search,
-      1-6 category hotkeys, D Dry-Run toggle, and L Log toggle.
+      1-8 category hotkeys, M Standard/Portable toggle, D Dry-Run toggle, and L Log toggle.
     - CLI flags (--list, --search, --status, --install, --update, --configure,
-      --uninstall, --verify-zip, --export, --dry-run, --log, --help): headless execution.
+      --uninstall, --verify-pkg, --verify-zip, --export, --mode, --standard, --portable,
+      --dry-run, --log, --help): headless execution.
 #>
 param(
     [string]$BaseDir = (Split-Path -Path $PSScriptRoot -Parent),
@@ -23,7 +24,7 @@ try {
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding  = [System.Text.UTF8Encoding]::new($false)
     if (-not [Console]::IsOutputRedirected) {
-        [Console]::Title = 'Portable Toolchain Manager'
+        [Console]::Title = 'Toolchain Manager'
     }
 } catch {}
 
@@ -34,6 +35,8 @@ try {
 . "$PSScriptRoot\utility\registry.ps1"
 . "$PSScriptRoot\core\config.ps1"
 . "$PSScriptRoot\core\config-apply.ps1"
+. "$PSScriptRoot\core\discovery.ps1"
+. "$PSScriptRoot\core\migration.ps1"
 . "$PSScriptRoot\core\resolvers.ps1"
 . "$PSScriptRoot\core\catalog.ps1"
 . "$PSScriptRoot\core\lifecycle.ps1"
@@ -101,42 +104,50 @@ function Get-UiWidth {
 function Show-CliHelp {
     $c = $script:C
     @"
-$($c.AccentB)Portable Toolchain Manager$($c.Reset) $($c.Muted)(Windows · PowerShell 7.x · Zero-Admin · Pure Portable ZIPs Only)$($c.Reset)
+$($c.AccentB)Toolchain Manager$($c.Reset) $($c.Muted)(Windows · PowerShell 7.x · Silent Custom-Directory Installs + Optional Portable Mode)$($c.Reset)
 
 $($c.Bright)USAGE$($c.Reset)
-  PortableToolchainManager.bat                                    Open interactive TUI menu (press '/' to search)
-  PortableToolchainManager.bat --list                             List all categories & portable toolchains
-  PortableToolchainManager.bat --search <query>                   Search toolchains by name, ID, category, or tag
-  PortableToolchainManager.bat --status [id]                      Show installed portable toolchain status
-  PortableToolchainManager.bat --install <id> [options]           Download, verify & install pure portable .zip
-  PortableToolchainManager.bat --update <id|all> [options]        In-place update preserving data\
-  PortableToolchainManager.bat --configure <id> [options]         Apply config\toolchains\<id>.ini, profiles, PATH & official HKCU Reg
-  PortableToolchainManager.bat --profiles [id]                    List per-toolchain opt-in profiles (profiles\<id>\*.ini)
-  PortableToolchainManager.bat --uninstall <id> [options]         Cleanly uninstall (or --registry-only)
-  PortableToolchainManager.bat --verify-zip <id> [options]        Verify live upstream .zip URL & checksum
-  PortableToolchainManager.bat --export [path]                    Export installed toolchains manifest (JSON)
-  PortableToolchainManager.bat --help                             Show this help
+  ToolchainManager.bat                                    Open interactive TUI menu ('/' search, 'M' mode toggle)
+  ToolchainManager.bat --list                             List all categories, toolchains & supported modes
+  ToolchainManager.bat --search <query>                   Search toolchains by name, ID, category, or tag
+  ToolchainManager.bat --status [id]                      Show ALL detected installations (Managed, System, Winget, Scoop, Choco)
+  ToolchainManager.bat --install <id> [options]           Install silently to chosen directory (Standard installer default; --portable optional)
+  ToolchainManager.bat --update <id|all> [options]        Update existing installation (preserves data\ in portable mode)
+  ToolchainManager.bat --configure <id> [options]         Apply config\toolchains\<id>.ini, profiles, PATH & official HKCU Reg
+  ToolchainManager.bat --profiles [id]                    List per-toolchain opt-in profiles (profiles\<id>\*.ini)
+  ToolchainManager.bat --uninstall <id> [options]         Find & uninstall ANY existing installation (Managed, MSI/EXE, Winget, Scoop, Choco)
+  ToolchainManager.bat --verify-pkg <id> [options]        Verify live upstream installer/package URL & checksum (--verify-zip for portable)
+  ToolchainManager.bat --export [path]                    Export installed toolchains manifest (JSON)
+  ToolchainManager.bat --help                             Show this help
 
 $($c.Bright)OPTIONS$($c.Reset)
-  --version <ver>           Pin a specific version or channel (e.g. lts, 21, 1.27.4)
-  --arch <x64|arm64|x86>    Target Windows architecture (default from config\manager.ini)
-  --dir <path>              Override target install folder
-  --preset <names>          Apply comma-separated opt-in profile(s) from profiles\<id>\
-  --add-context-menu        Register HKCU Explorer 'Open <Tool> Prompt Here' menu
-  --registry-only           With --uninstall: remove Registry/PATH/Env only, keep files
-  --dry-run, --what-if      Simulate actions with zero downloads or system changes
-  --force                   Skip interactive confirmation prompts
-  --no-pause                Skip trailing pause prompts
-  --log [path]              Enable diagnostic log file (default: logs\session-YYYY-MM-DD.log)
+  --mode <standard|portable>  Select install mode (default: 'standard' official silent installer)
+  --standard                  Shortcut for --mode standard (official silent installer to chosen dir)
+  --portable                  Shortcut for --mode portable (isolated <InstallDir>\data\ .zip/portable mode)
+  --version <ver>             Pin a specific version or channel (e.g. lts, 21, 1.27.4)
+  --arch <x64|arm64|x86>      Target Windows architecture (default from config\manager.ini)
+  --dir <path>                Override target install folder (always honored in every mode)
+  --preset <names>            Apply comma-separated opt-in profile(s) from profiles\<id>\ (incl. VS [Workloads])
+  --add-context-menu          Register HKCU Explorer 'Open <Tool> Prompt Here' menu
+  --with-optional-tools       With --install: also install optional companion tools (e.g. Node.js native build tools)
+  --save-config               With --uninstall: back up internal configs/SSH & package list (skips node_modules/venvs)
+  --restore-config            With --install: restore latest saved config backup & remap embedded paths
+  --reinstall-packages        With --install: cleanly reinstall packages recorded in saved packages-manifest.json
+  --portable-only             With --uninstall: target ONLY the managed custom-directory installation
+  --registry-only             With --uninstall: remove Registry/PATH/Env only, keep files
+  --dry-run, --what-if        Simulate actions with zero downloads or system changes
+  --force                     Skip interactive confirmation prompts
+  --no-pause                  Skip trailing pause prompts
+  --log [path]                Enable diagnostic log file (default: logs\session-YYYY-MM-DD.log)
 
 $($c.Bright)EXAMPLES$($c.Reset)
-  PortableToolchainManager.bat --list
-  PortableToolchainManager.bat --search python
-  PortableToolchainManager.bat --profiles vscode
-  PortableToolchainManager.bat --verify-zip go
-  PortableToolchainManager.bat --install git --preset privacy,git-aliases --dry-run
-  PortableToolchainManager.bat --configure vscode --preset privacy,no-ai --dry-run
-  PortableToolchainManager.bat --update all --dry-run
+  ToolchainManager.bat --list
+  ToolchainManager.bat --install vscode --dir D:\tools\VSCode --dry-run
+  ToolchainManager.bat --install vscode --portable --dir D:\tools\VSCode --dry-run
+  ToolchainManager.bat --install vs-buildtools --preset cpp-tools --dir D:\tools\VSBT --dry-run
+  ToolchainManager.bat --install nodejs --with-optional-tools --dry-run
+  ToolchainManager.bat --uninstall git --save-config --dry-run
+  ToolchainManager.bat --verify-pkg python
 "@ | Write-Output
 }
 
@@ -145,14 +156,24 @@ function Show-CatalogListCli {
     $catalog = Get-PtmCatalog
     $total   = ($catalog | ForEach-Object { $_.Toolchains.Count } | Measure-Object -Sum).Sum
 
+    $modeDisp = if (-not [string]::IsNullOrWhiteSpace($script:Cfg.DefaultInstallMode)) { $script:Cfg.DefaultInstallMode.ToUpperInvariant() } else { 'STANDARD (Prompt in TUI)' }
     Write-Host ''
-    Write-Host ("  {0}Portable Toolchain Manager{1}  {2}({3} categories, {4} pure-ZIP toolchains){1}" -f $c.AccentB, $c.Reset, $c.Muted, $catalog.Count, $total)
+    Write-Host ("  {0}Toolchain Manager{1}  {2}({3} categories, {4} toolchains · Default Mode: {5}){1}" -f $c.AccentB, $c.Reset, $c.Muted, $catalog.Count, $total, $modeDisp)
     foreach ($cat in $catalog) {
         Write-Host ''
         Write-Host ("  {0}[{1}]{2} {3}{4}{2}  {5}({6} toolchains){2}" -f $c.Accent, $cat.MenuKey, $c.Reset, $c.Bright, $cat.Name, $c.Muted, $cat.Toolchains.Count)
         foreach ($tc in $cat.Toolchains) {
             $info  = Get-InstalledToolchainInfo -Toolchain $tc -Config $script:Cfg
-            $badge = if ($info.Installed) { "$($c.Green)INSTALLED$($c.Reset)" } else { "$($c.Dim)ZIP-ONLY $($c.Reset)" }
+            $modes = Get-ToolchainSupportedModes -Toolchain $tc
+            $badge = if ($info.Installed) {
+                "$($c.Green)INSTALLED$($c.Reset)"
+            } else {
+                switch ($modes.Label) {
+                    'STD+PORT' { "$($c.Accent)STD+PORT $($c.Reset)" }
+                    'STD-ONLY' { "$($c.Amber)STD-ONLY $($c.Reset)" }
+                    default    { "$($c.Dim)PORTABLE $($c.Reset)" }
+                }
+            }
             Write-Host ("      {0}{1,-16}{2}  {3}  {4}{5}{2}" -f $c.Accent, $tc.Id, $c.Reset, $badge, $c.Text, $tc.Name)
         }
     }
@@ -222,23 +243,35 @@ function Show-StatusCli {
         @(Get-PtmAllToolchains)
     }
 
+    $arpEntries = Get-WindowsUninstallEntries
+
+    $baseDisp = if (-not [string]::IsNullOrWhiteSpace($script:Cfg.BaseInstallDir)) { $script:Cfg.BaseInstallDir } else { "$(Get-FallbackBaseInstallDir) (default; unset in manager.ini)" }
     Write-Host ''
-    Write-Host ("  {0}Portable Toolchain Status{1}  {2}(BaseDir: {3}){1}" -f $c.AccentB, $c.Reset, $c.Muted, $script:Cfg.BaseInstallDir)
+    Write-Host ("  {0}Toolchain Installation Status{1}  {2}(BaseDir: {3}){1}" -f $c.AccentB, $c.Reset, $c.Muted, $baseDisp)
     Write-Host ''
-    $installedCount = 0
+    $detectedTools = 0
     foreach ($tc in $list) {
-        $info = Get-InstalledToolchainInfo -Toolchain $tc -Config $script:Cfg
-        if ($info.Installed -or -not [string]::IsNullOrWhiteSpace($TargetId)) {
-            if ($info.Installed) { $installedCount++ }
-            $st = if ($info.Installed) { "$($c.Green)INSTALLED ($($info.Version))$($c.Reset)" } else { "$($c.Dim)NOT INSTALLED$($c.Reset)" }
-            Write-Host ("  {0}{1,-16}{2}  {3,-28}  {4}  {5}{6}{2}" -f $c.Accent, $tc.Id, $c.Reset, $tc.Name, $st, $c.Muted, $info.InstallDir)
-            if (-not [string]::IsNullOrWhiteSpace($TargetId)) {
-                Write-Host ("      data\={0} | PATH={1} | HKCU Reg={2} | Summary: {3}" -f $info.HasDataDir, $info.InUserPath, $info.HasReg, $tc.Summary) -ForegroundColor DarkGray
+        $allInst = @(Find-AllToolchainInstallations -Toolchain $tc -Config $script:Cfg -PreloadedUninstallEntries $arpEntries)
+        if ($allInst.Count -gt 0 -or -not [string]::IsNullOrWhiteSpace($TargetId)) {
+            if ($allInst.Count -gt 0) { $detectedTools++ }
+            if ($allInst.Count -eq 0) {
+                $pDir = Get-ToolchainInstallDir -Toolchain $tc -Config $script:Cfg
+                Write-Host ("  {0}{1,-16}{2}  {3,-28}  {4}NOT INSTALLED{2}  {5}Target: {6}{2}" -f $c.Accent, $tc.Id, $c.Reset, $tc.Name, $c.Dim, $c.Muted, $pDir)
+            } else {
+                foreach ($inst in $allInst) {
+                    $typeColor = if ($inst.Type -eq 'Portable') { $c.Green } else { $c.Amber }
+                    $badge     = "{0}[{1}/{2}]{3}" -f $typeColor, $inst.Type, $inst.Scope, $c.Reset
+                    $locDisp   = if (-not [string]::IsNullOrWhiteSpace($inst.InstallDir)) { $inst.InstallDir } else { $inst.RegistryKey }
+                    Write-Host ("  {0}{1,-16}{2}  {3}  {4}{5}{2} ({6})  {7}{8}{2}" -f $c.Accent, $tc.Id, $c.Reset, $badge, $c.Text, $inst.DisplayName, $inst.Version, $c.Muted, $locDisp)
+                    if (-not [string]::IsNullOrWhiteSpace($TargetId)) {
+                        Write-Host ("      Uninstall: {0}" -f $inst.UninstallMethod) -ForegroundColor DarkGray
+                    }
+                }
             }
         }
     }
-    if ([string]::IsNullOrWhiteSpace($TargetId) -and $installedCount -eq 0) {
-        Write-Host ("  {0}No portable toolchains detected yet under '{1}'. Run '--install <id>' or launch the TUI.{2}" -f $c.Muted, $script:Cfg.BaseInstallDir, $c.Reset)
+    if ([string]::IsNullOrWhiteSpace($TargetId) -and $detectedTools -eq 0) {
+        Write-Host ("  {0}No toolchain installations detected on this machine. Run '--install <id>' or launch the TUI.{1}" -f $c.Muted, $c.Reset)
     }
     Write-Host ''
 }
@@ -256,8 +289,14 @@ $optVersion           = ''
 $optArch              = ''
 $optDir               = ''
 $optPreset            = ''
+$optInstallMode       = ''
 $optExportPath        = ''
 $optAddContextMenu    = $false
+$optSaveConfig        = $false
+$optRestoreConfig     = $false
+$optReinstallPackages = $false
+$optWithOptionalTools = $false
+$optPortableOnly      = $false
 $optRegistryOnly      = $false
 $optForce             = $false
 $noPause              = $false
@@ -296,20 +335,34 @@ if ($CliArgs.Count -gt 0) {
                 if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <id> after $arg."); exit 2 }
                 $mode = 'uninstall'; $targetId = $CliArgs[++$i]
             }
-            '^(--verify-zip)$' {
+            '^(--verify-pkg|--verify-zip)$' {
                 if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <id> after $arg."); exit 2 }
-                $mode = 'verify-zip'; $targetId = $CliArgs[++$i]
+                $mode = if ($arg -ieq '--verify-zip') { 'verify-zip' } else { 'verify-pkg' }
+                $targetId = $CliArgs[++$i]
             }
             '^(--export)$' {
                 $mode = 'export'
                 if ((($i + 1) -lt $CliArgs.Count) -and (-not $CliArgs[$i + 1].StartsWith('-'))) { $optExportPath = $CliArgs[++$i] }
             }
+            '^(--mode|-m)$' {
+                if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <standard|portable> after $arg."); exit 2 }
+                $val = $CliArgs[++$i].Trim().ToLowerInvariant()
+                if ($val -notin @('standard', 'portable')) { [Console]::Error.WriteLine("[ERROR] Invalid --mode '$val'. Expected 'standard' or 'portable'."); exit 2 }
+                $optInstallMode = $val
+            }
+            '^(--standard)$'          { $optInstallMode = 'standard' }
+            '^(--portable)$'          { $optInstallMode = 'portable' }
             '^(--version|-v)$'        { if (($i + 1) -lt $CliArgs.Count) { $optVersion = $CliArgs[++$i] } }
             '^(--arch|-a)$'           { if (($i + 1) -lt $CliArgs.Count) { $optArch = $CliArgs[++$i] } }
             '^(--dir|-d)$'            { if (($i + 1) -lt $CliArgs.Count) { $optDir = $CliArgs[++$i] } }
             '^(--preset|-p)$'         { if (($i + 1) -lt $CliArgs.Count) { $optPreset = $CliArgs[++$i] } }
-            '^(--add-context-menu)$'  { $optAddContextMenu = $true }
-            '^(--registry-only)$'     { $optRegistryOnly = $true }
+            '^(--add-context-menu)$'    { $optAddContextMenu = $true }
+            '^(--save-config|--backup-config)$' { $optSaveConfig = $true }
+            '^(--restore-config|--restore-backup)$' { $optRestoreConfig = $true }
+            '^(--reinstall-packages)$'  { $optReinstallPackages = $true }
+            '^(--with-optional-tools)$' { $optWithOptionalTools = $true }
+            '^(--portable-only)$'       { $optPortableOnly = $true }
+            '^(--registry-only)$'       { $optRegistryOnly = $true }
             '^(--force|-f)$'          { $optForce = $true }
             '^(--no-pause|-nopause)$' { $noPause = $true }
             '^(--dry-run|--what-if)$' { $script:DryRun = $true }
@@ -341,9 +394,24 @@ if ($null -ne $mode) {
             'verify-zip' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $useArch = if ($optArch) { $optArch } else { $script:Cfg.DefaultArch }
-                $rel = Resolve-ToolchainZip -Toolchain $tc -Version $optVersion -Arch $useArch
-                Write-Host "  [VERIFIED ZIP] $($tc.Name) v$($rel.Version) ($($rel.Arch))" -ForegroundColor Green
+                $useArch = if ($optArch) { $optArch } elseif ($script:Cfg.DefaultArch) { $script:Cfg.DefaultArch } else { Get-DetectedSystemArch }
+                $useMode = if ($optInstallMode) { $optInstallMode } else { 'portable' }
+                $rel = Resolve-ToolchainPackage -Toolchain $tc -Version $optVersion -Arch $useArch -InstallMode $useMode
+                Write-Host "  [VERIFIED $($rel.InstallMode.ToUpperInvariant())] $($tc.Name) v$($rel.Version) ($($rel.Arch))" -ForegroundColor Green
+                Write-Host "    Type     : $($rel.ArchiveType)"
+                Write-Host "    Asset    : $($rel.AssetName)"
+                Write-Host "    URL      : $($rel.DownloadUrl)"
+                Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<not published>' })"
+            }
+            'verify-pkg' {
+                $tc = Find-PtmToolchain -Id $targetId
+                if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
+                $useArch  = if ($optArch) { $optArch } elseif ($script:Cfg.DefaultArch) { $script:Cfg.DefaultArch } else { Get-DetectedSystemArch }
+                $modeInfo = Resolve-EffectiveInstallMode -Toolchain $tc -RequestedMode $optInstallMode -Config $script:Cfg -StrictRequested:(-not [string]::IsNullOrWhiteSpace($optInstallMode))
+                $rel      = Resolve-ToolchainPackage -Toolchain $tc -Version $optVersion -Arch $useArch -InstallMode $modeInfo.EffectiveMode
+                Write-Host "  [VERIFIED $($rel.InstallMode.ToUpperInvariant())] $($tc.Name) v$($rel.Version) ($($rel.Arch))" -ForegroundColor Green
+                if ($modeInfo.FallbackReason) { Write-Host "    Note     : $($modeInfo.FallbackReason)" -ForegroundColor DarkYellow }
+                Write-Host "    Type     : $($rel.ArchiveType)"
                 Write-Host "    Asset    : $($rel.AssetName)"
                 Write-Host "    URL      : $($rel.DownloadUrl)"
                 Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<not published>' })"
@@ -351,31 +419,32 @@ if ($null -ne $mode) {
             'install' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -Preset $optPreset -AddContextMenu:$optAddContextMenu -DryRun:$script:DryRun -Force:$optForce
+                $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -Preset $optPreset -InstallMode $optInstallMode -AddContextMenu:$optAddContextMenu -RestoreConfig:$optRestoreConfig -ReinstallPackages:$optReinstallPackages -WithOptionalTools:$optWithOptionalTools -DryRun:$script:DryRun -Force:$optForce
             }
             'update' {
                 if ($targetId -ieq 'all') {
                     foreach ($tc in (Get-PtmAllToolchains)) {
                         $info = Get-InstalledToolchainInfo -Toolchain $tc -Config $script:Cfg
                         if ($info.Installed) {
-                            $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $info.InstallDir -Arch $optArch -IsUpdate -DryRun:$script:DryRun -Force:$optForce
+                            $useMode = if ($optInstallMode) { $optInstallMode } else { $info.InstallMode }
+                            $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $info.InstallDir -Arch $optArch -InstallMode $useMode -IsUpdate -DryRun:$script:DryRun -Force:$optForce
                         }
                     }
                 } else {
                     $tc = Find-PtmToolchain -Id $targetId
                     if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                    $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -IsUpdate -DryRun:$script:DryRun -Force:$optForce
+                    $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -InstallMode $optInstallMode -IsUpdate -DryRun:$script:DryRun -Force:$optForce
                 }
             }
             'configure' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $null = Configure-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Preset $optPreset -AddContextMenu:$optAddContextMenu -DryRun:$script:DryRun
+                $null = Configure-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Preset $optPreset -InstallMode $optInstallMode -AddContextMenu:$optAddContextMenu -DryRun:$script:DryRun
             }
             'uninstall' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $null = Uninstall-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -RegistryOnly:$optRegistryOnly -DryRun:$script:DryRun
+                $null = Uninstall-AllToolchainInstallations -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -SaveConfig:$optSaveConfig -PortableOnly:$optPortableOnly -RegistryOnly:$optRegistryOnly -DryRun:$script:DryRun
             }
         }
     } catch {
@@ -390,10 +459,12 @@ if ($null -ne $mode) {
 # ============================================================================
 # Interactive TUI Menu (Compact, Flicker-Free Keyboard + Hotkey + '/' Search)
 # ============================================================================
-$Categories        = Get-PtmCatalog
-$script:TotalTools = ($Categories | ForEach-Object { $_.Toolchains.Count } | Measure-Object -Sum).Sum
-$script:PsShortVer = "PS $($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
-$script:StatusToast = ''
+$Categories              = Get-PtmCatalog
+$script:TotalTools       = ($Categories | ForEach-Object { $_.Toolchains.Count } | Measure-Object -Sum).Sum
+$script:PsShortVer       = "PS $($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
+$script:ModeExplicit     = (-not [string]::IsNullOrWhiteSpace($optInstallMode)) -or (-not [string]::IsNullOrWhiteSpace($script:Cfg.DefaultInstallMode))
+$script:ActiveMode       = if ($optInstallMode) { $optInstallMode } elseif ($script:Cfg.DefaultInstallMode -ieq 'portable') { 'portable' } else { 'standard' }
+$script:StatusToast      = ''
 $script:StatusKind  = 'info'
 $script:CanReadKey  = $true
 try {
@@ -426,6 +497,17 @@ function Toggle-LiveDryRun {
     else { Set-UiStatus -Message 'Dry-Run OFF (live install/update mode)' -Kind 'info' }
 }
 
+function Toggle-LiveInstallMode {
+    $script:ModeExplicit = $true
+    if ($script:ActiveMode -eq 'standard') {
+        $script:ActiveMode = 'portable'
+        Set-UiStatus -Message 'Install Mode: PORTABLE (isolated <InstallDir>\data\ .zip / portable mode)' -Kind 'ok'
+    } else {
+        $script:ActiveMode = 'standard'
+        Set-UiStatus -Message 'Install Mode: STANDARD (official silent installer to custom dir)' -Kind 'info'
+    }
+}
+
 function Build-HeaderBlock {
     param([System.Text.StringBuilder]$Sb, [string]$Subtitle, [int]$Width)
 
@@ -437,7 +519,11 @@ function Build-HeaderBlock {
     $pillsStyled = [System.Collections.Generic.List[string]]::new()
 
     $pillsPlain.Add($script:PsShortVer);  $pillsStyled.Add("$($c.Muted)$($script:PsShortVer)$($c.Reset)")
-    $pillsPlain.Add('ZIP-ONLY');          $pillsStyled.Add("$($c.Green)ZIP-ONLY$($c.Reset)")
+    if ($script:ActiveMode -eq 'portable') {
+        $pillsPlain.Add('PORTABLE');      $pillsStyled.Add("$($c.Green)PORTABLE$($c.Reset)")
+    } else {
+        $pillsPlain.Add('STANDARD');      $pillsStyled.Add("$($c.Accent)STANDARD$($c.Reset)")
+    }
     if ($script:DryRun)    { $pillsPlain.Add('DRY-RUN'); $pillsStyled.Add("$($c.AmberB)DRY-RUN$($c.Reset)") }
     if ($script:EnableLog) { $pillsPlain.Add('LOG');     $pillsStyled.Add("$($c.Accent)LOG$($c.Reset)") }
 
@@ -446,13 +532,13 @@ function Build-HeaderBlock {
     $rightPlain  = $pillsPlain -join $dotPlain
     $rightStyled = $pillsStyled -join $dotStyled
 
-    $brandPlain = ([char]0x25C6) + ' Portable Toolchains'
+    $brandPlain = ([char]0x25C6) + ' Toolchain Manager'
     $sepPlain   = ' ' + ([char]0x203A) + ' '
     $maxSub     = [Math]::Max(8, $inner - 2 - $brandPlain.Length - $sepPlain.Length - $rightPlain.Length - 2)
     $subClip    = Format-Truncate -Text $Subtitle -MaxLen $maxSub
     $leftPlain  = $brandPlain + $sepPlain + $subClip
     $gap        = [Math]::Max(1, $inner - 2 - $leftPlain.Length - $rightPlain.Length)
-    $leftStyled = "$($c.AccentB)$([char]0x25C6) Portable Toolchains$($c.Reset)$($c.Border)$sepPlain$($c.Reset)$($c.Bright)$subClip$($c.Reset)"
+    $leftStyled = "$($c.AccentB)$([char]0x25C6) Toolchain Manager$($c.Reset)$($c.Border)$sepPlain$($c.Reset)$($c.Bright)$subClip$($c.Reset)"
 
     [void]$Sb.AppendLine((" {0}{1}{2}{3}{4}{5}" -f $c.Border, [char]0x256D, $hbar, [char]0x256E, $c.Reset, $c.ClearLn))
     [void]$Sb.AppendLine((" {0}{1}{2} {3}{4}{5} {0}{1}{2}{6}" -f $c.Border, [char]0x2502, $c.Reset, $leftStyled, (' ' * $gap), $rightStyled, $c.ClearLn))
@@ -532,7 +618,7 @@ function Render-MainMenu {
 
     $maxKey = $Categories[$Categories.Count - 1].MenuKey
     $dot    = [char]0x00B7
-    $hint   = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Open $dot 1-$maxKey Jump $dot / Search $dot S Status $dot D Dry-Run $dot L Log $dot Q Quit"
+    $hint   = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Open $dot 1-$maxKey Jump $dot / Search $dot M Mode $dot S Status $dot D Dry-Run $dot L Log $dot Q Quit"
     Build-FooterBlock -Sb $sb -HintPlain $hint -Width $w
     Write-Frame -Sb $sb -FullClear:$FullClear
 }
@@ -575,41 +661,136 @@ function Show-ToolchainProfilePicker {
     Set-UiStatus -Message "Applied profile(s) '$presetStr' to $($Toolchain.Name)" -Kind 'ok'
 }
 
+function Show-UniversalUninstallPicker {
+    param([hashtable]$Toolchain)
+
+    $allFound = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $script:Cfg)
+    if ($allFound.Count -eq 0) {
+        Write-Host "  No existing installations (Portable, Windows Installer/MSI, Winget, Scoop, Chocolatey, or PATH) were detected for $($Toolchain.Name)." -ForegroundColor Yellow
+        return
+    }
+
+    Write-Host "  Detected $($allFound.Count) installation(s) of $($Toolchain.Name):" -ForegroundColor Cyan
+    Write-Host ""
+    for ($i = 0; $i -lt $allFound.Count; $i++) {
+        $inst    = $allFound[$i]
+        $uacTag  = if ($inst.RequiresAdmin -and -not (Test-IsCurrentProcessElevated)) { " [UAC]" } else { "" }
+        $locText = if (-not [string]::IsNullOrWhiteSpace($inst.InstallDir)) { $inst.InstallDir } else { $inst.RegistryKey }
+        Write-Host ("    [{0}] [{1}/{2}] {3} (v{4}){5}" -f ($i + 1), $inst.Type, $inst.Scope, $inst.DisplayName, $inst.Version, $uacTag) -ForegroundColor White
+        Write-Host ("        Location : {0}" -f $locText) -ForegroundColor DarkGray
+        Write-Host ("        Method   : {0}" -f $inst.UninstallMethod) -ForegroundColor DarkGray
+    }
+    Write-Host ""
+    $pick = (Read-Host "  Enter number(s) to uninstall (e.g. 1 or 1,2), ALL, or blank to cancel").Trim()
+    if ([string]::IsNullOrWhiteSpace($pick)) { return }
+
+    $selected = [System.Collections.Generic.List[hashtable]]::new()
+    if ($pick -ieq 'ALL') {
+        foreach ($inst in $allFound) { $selected.Add($inst) }
+    } else {
+        foreach ($tok in ($pick -split '[,;\s]+')) {
+            $num = 0
+            if ([int]::TryParse($tok.Trim(), [ref]$num) -and $num -ge 1 -and $num -le $allFound.Count) {
+                $cand = $allFound[$num - 1]
+                if (-not $selected.Contains($cand)) { $selected.Add($cand) }
+            }
+        }
+    }
+
+    if ($selected.Count -eq 0) {
+        Write-Host "  No valid selections made." -ForegroundColor Yellow
+        return
+    }
+
+    $summary = ($selected | ForEach-Object { "[$($_.Type)] $($_.DisplayName)" }) -join ', '
+    $doSaveCfg = $false
+    if (-not $script:DryRun) {
+        $saveAns = (Read-Host "  Save internal configs (SSH, settings, rc files + package list; skips node_modules/venvs) for reinstall? [Y/n]").Trim()
+        $doSaveCfg = ([string]::IsNullOrWhiteSpace($saveAns) -or $saveAns -imatch '^y')
+    } else {
+        $doSaveCfg = $true
+    }
+
+    if ($script:DryRun -or (Confirm-PtmAction -Prompt "Uninstall $($selected.Count) selected installation(s): $summary?")) {
+        $okCount = 0
+        $savedOnce = $false
+        foreach ($inst in $selected) {
+            $saveThis = $doSaveCfg -and (-not $savedOnce)
+            if (Uninstall-ToolchainInstallation -Toolchain $Toolchain -Installation $inst -Config $script:Cfg -SaveConfig:$saveThis -DryRun:$script:DryRun) {
+                $okCount++
+            }
+            if ($saveThis) { $savedOnce = $true }
+        }
+        Set-UiStatus -Message "Processed $okCount/$($selected.Count) uninstall(s) for $($Toolchain.Name)" -Kind 'ok'
+    }
+}
+
 function Show-ToolchainActionMenu {
     param([hashtable]$Toolchain)
 
-    $actions = @(
-        @{ Key = '1'; Id = 'install';        Label = 'Install / Reinstall (Pure Portable .zip + Verify)' },
-        @{ Key = '2'; Id = 'update';         Label = 'In-Place Update (Preserves portable data\)' },
-        @{ Key = '3'; Id = 'configure';      Label = 'Configure (Apply config\toolchains\<id>.ini, PATH & Official Reg)' },
-        @{ Key = '4'; Id = 'apply-profile';  Label = 'Apply Per-Toolchain Profile (profiles\<id>\*.ini)' },
-        @{ Key = '5'; Id = 'edit-config';    Label = 'Open Personal Config (config\toolchains\<id>.ini)' },
-        @{ Key = '6'; Id = 'context-menu';   Label = 'Add HKCU Explorer Context Menu ("Open Prompt Here")' },
-        @{ Key = '7'; Id = 'verify-zip';     Label = 'Verify Live Upstream Portable .zip & Checksum' },
-        @{ Key = '8'; Id = 'uninstall-reg';  Label = 'Uninstall — Remove Official Registry / PATH / Env Only' },
-        @{ Key = '9'; Id = 'uninstall-full'; Label = 'Full Uninstall (Registry + PATH + Env + Folder)' }
-    )
-
     $idx            = 0
     $needsFullClear = $true
+    $needsRefresh   = $true
+    $info           = $null
+    $allDetected    = @()
+    $profs          = [ordered]@{}
+    $tcModes        = Get-ToolchainSupportedModes -Toolchain $Toolchain
 
     while ($true) {
-        $info   = Get-InstalledToolchainInfo -Toolchain $Toolchain -Config $script:Cfg
-        $profs  = Get-ToolchainProfilesCatalog -ToolchainId $Toolchain.Id -ScriptRoot $script:Cfg.ScriptRoot
+        if ($needsRefresh) {
+            $info         = Get-InstalledToolchainInfo -Toolchain $Toolchain -Config $script:Cfg
+            $allDetected  = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $script:Cfg)
+            $profs        = Get-ToolchainProfilesCatalog -ToolchainId $Toolchain.Id -ScriptRoot $script:Cfg.ScriptRoot
+            $needsRefresh = $false
+        }
+
+        $effModeInfo = Resolve-EffectiveInstallMode -Toolchain $Toolchain -RequestedMode $script:ActiveMode -Config $script:Cfg
+        $effMode     = $effModeInfo.EffectiveMode
+        $installLbl  = if ($effMode -eq 'standard') {
+            'Install / Reinstall (Official Silent Installer -> Custom Dir)'
+        } else {
+            'Install / Reinstall (Portable Mode -> <InstallDir>\data\)'
+        }
+        $actions = @(
+            @{ Key = '1'; Id = 'install';        Label = $installLbl },
+            @{ Key = '2'; Id = 'update';         Label = 'Update Existing Install (Preserves portable data\)' },
+            @{ Key = '3'; Id = 'configure';      Label = 'Configure (Apply config\toolchains\<id>.ini, PATH & Official Reg)' },
+            @{ Key = '4'; Id = 'apply-profile';  Label = 'Apply Per-Toolchain Profile (profiles\<id>\*.ini)' },
+            @{ Key = '5'; Id = 'edit-config';    Label = 'Open Personal Config (config\toolchains\<id>.ini)' },
+            @{ Key = '6'; Id = 'context-menu';   Label = 'Add HKCU Explorer Context Menu ("Open Prompt Here")' },
+            @{ Key = '7'; Id = 'verify-pkg';     Label = "Verify Live Upstream Package & Checksum ($($effMode.ToUpperInvariant()))" },
+            @{ Key = '8'; Id = 'uninstall-reg';  Label = 'Uninstall — Remove Managed Registry / PATH / Env Only' },
+            @{ Key = '9'; Id = 'uninstall-any';  Label = 'Uninstall — Find & Remove ANY Install (Managed / System / Winget / Scoop / Choco)' }
+        )
+
         $cfgRel = "config\toolchains\$($Toolchain.Id).ini"
         $c      = $script:C
         $w      = Get-UiWidth
         $sb     = [System.Text.StringBuilder]::new(2048)
         $ptr    = [char]0x25B8
 
+        $nonPortable = @($allDetected | Where-Object { $_.Type -ne 'Portable' })
+        $extBadge    = if ($nonPortable.Count -gt 0) {
+            $typesStr = (($nonPortable | ForEach-Object { $_.Type } | Select-Object -Unique) -join ', ')
+            "  $($c.Amber)+$($nonPortable.Count) system/ext ($typesStr)$($c.Reset)"
+        } else { '' }
+        $modeDesc    = switch ($tcModes.Label) {
+            'STD+PORT' { 'Modes: Standard + Portable' }
+            'STD-ONLY' { 'Modes: Standard Installer Only' }
+            default    { 'Modes: Portable .zip Only' }
+        }
+
         Build-HeaderBlock -Sb $sb -Subtitle $Toolchain.Name -Width $w
         $stLine = if ($info.Installed) {
-            "  $($c.GreenB)INSTALLED$($c.Reset) $($c.Text)v$($info.Version)$($c.Reset)  $($c.Muted)$($info.InstallDir)$($c.Reset)"
+            $mTag = if ($info.InstallMode) { $info.InstallMode.ToUpperInvariant() } else { 'MANAGED' }
+            "  $($c.GreenB)INSTALLED ($mTag)$($c.Reset) $($c.Text)v$($info.Version)$($c.Reset)  $($c.Muted)$($info.InstallDir)$($c.Reset)$extBadge"
+        } elseif ($nonPortable.Count -gt 0) {
+            "  $($c.AmberB)EXISTING INSTALL DETECTED$($c.Reset)$extBadge  $($c.Muted)Target: $($info.InstallDir)$($c.Reset)"
         } else {
             "  $($c.Dim)NOT INSTALLED$($c.Reset)  $($c.Muted)Target: $($info.InstallDir)$($c.Reset)"
         }
         [void]$sb.AppendLine("$stLine$($c.ClearLn)")
-        [void]$sb.AppendLine(("  {0}{1}{2}{3}" -f $c.Muted, (Format-Truncate -Text ("$cfgRel · $($profs.Count) profile(s) · $($Toolchain.Summary)") -MaxLen ($w - 4)), $c.Reset, $c.ClearLn))
+        [void]$sb.AppendLine(("  {0}{1}{2}{3}" -f $c.Muted, (Format-Truncate -Text ("$modeDesc · $cfgRel · $($profs.Count) profile(s)") -MaxLen ($w - 4)), $c.Reset, $c.ClearLn))
         [void]$sb.AppendLine($c.ClearLn)
 
         $lblW = [Math]::Max(24, $w - 7)
@@ -625,7 +806,7 @@ function Show-ToolchainActionMenu {
         }
 
         $dot  = [char]0x00B7
-        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Run $dot 1-9 Jump $dot B/Esc Back $dot D Dry-Run"
+        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Run $dot 1-9 Jump $dot M Mode $dot B/Esc Back $dot D Dry-Run"
         Build-FooterBlock -Sb $sb -HintPlain $hint -Width $w
         Write-Frame -Sb $sb -FullClear:$needsFullClear
         $needsFullClear = $false
@@ -640,6 +821,7 @@ function Show-ToolchainActionMenu {
             default {
                 $ch = [char]::ToUpperInvariant($keyInfo.KeyChar)
                 if ($ch -eq 'B') { return }
+                if ($ch -eq 'M') { Toggle-LiveInstallMode; continue }
                 if ($ch -eq 'D') { Toggle-LiveDryRun; continue }
                 if ($ch -eq 'L') { Toggle-LiveLog; continue }
                 $hit = $actions | Where-Object { $_.Key -eq [string]$ch } | Select-Object -First 1
@@ -653,15 +835,67 @@ function Show-ToolchainActionMenu {
             try {
                 switch ($pickedAction.Id) {
                     'install' {
-                        $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -DryRun:$script:DryRun
-                        Set-UiStatus -Message "Installed $($Toolchain.Name)" -Kind 'ok'
+                        $chosenDir   = ''
+                        $chosenMode  = $effMode
+                        $chosenPreset = ''
+                        $doRestore   = $false
+                        $doReinst    = $false
+                        $doOpt       = $false
+
+                        $tcResolved  = Resolve-ToolchainConfiguration -ToolchainId $Toolchain.Id -ScriptRoot $script:Cfg.ScriptRoot
+                        $hasDirCfg   = (-not [string]::IsNullOrWhiteSpace($tcResolved.Overrides.InstallDir)) -or (-not [string]::IsNullOrWhiteSpace($script:Cfg.BaseInstallDir))
+                        if (-not $hasDirCfg) {
+                            $dirInput = (Read-Host "  Target install directory [$($info.InstallDir)] (Enter to accept or type custom path)").Trim().Trim('"')
+                            if (-not [string]::IsNullOrWhiteSpace($dirInput)) { $chosenDir = $dirInput }
+                        }
+
+                        if ($tcModes.Label -eq 'STD+PORT' -and -not $script:ModeExplicit -and [string]::IsNullOrWhiteSpace($tcResolved.Overrides.InstallMode)) {
+                            $mAns = (Read-Host "  Install mode: [1] Standard (Official Silent Installer)  [2] Portable (<InstallDir>\data\) [1]").Trim().ToLowerInvariant()
+                            if ($mAns -in @('2', 'p', 'portable')) { $chosenMode = 'portable' } else { $chosenMode = 'standard' }
+                        }
+
+                        if ($Toolchain.Id -in @('vs-community', 'vs-buildtools') -and (-not $tcResolved.Lists.Contains('Workloads') -or $tcResolved.Lists['Workloads'].Count -eq 0) -and $profs.Count -gt 0) {
+                            Write-Host "  Available Visual Studio workload profiles:" -ForegroundColor Cyan
+                            $pKeys = @($profs.Keys)
+                            for ($pi = 0; $pi -lt $pKeys.Count; $pi++) {
+                                Write-Host ("    [{0}] {1,-18} {2}" -f ($pi + 1), $pKeys[$pi], $profs[$pKeys[$pi]].Description) -ForegroundColor DarkGray
+                            }
+                            $wAns = (Read-Host "  Select workload profile(s) by name/number (comma-separated, blank for core only)").Trim()
+                            if (-not [string]::IsNullOrWhiteSpace($wAns)) {
+                                $wList = [System.Collections.Generic.List[string]]::new()
+                                foreach ($tok in ($wAns -split '[,;\s]+')) {
+                                    $n = 0
+                                    if ([int]::TryParse($tok.Trim(), [ref]$n) -and $n -ge 1 -and $n -le $pKeys.Count) { $wList.Add($pKeys[$n - 1]) }
+                                    elseif (-not [string]::IsNullOrWhiteSpace($tok.Trim())) { $wList.Add($tok.Trim()) }
+                                }
+                                $chosenPreset = $wList -join ','
+                            }
+                        }
+
+                        $bks = @(Get-ToolchainConfigBackups -ToolchainId $Toolchain.Id -Config $script:Cfg)
+                        if ($bks.Count -gt 0 -and -not $script:DryRun) {
+                            $latest = $bks[0]
+                            $ansR = (Read-Host "  Saved config backup found ($($latest.Stamp), $($latest.FilesCount) file(s)) — restore & remap paths? [Y/n]").Trim()
+                            $doRestore = ([string]::IsNullOrWhiteSpace($ansR) -or $ansR -imatch '^y')
+                            if ($latest.PackagesCount -gt 0) {
+                                $ansP = (Read-Host "  Captured package list found ($($latest.PackagesCount) package(s)) — cleanly reinstall after setup? [y/N]").Trim()
+                                $doReinst = ($ansP -imatch '^y')
+                            }
+                        }
+                        if ($Toolchain.ContainsKey('OptionalToolchains') -and $Toolchain.OptionalToolchains -and -not $script:DryRun) {
+                            $optDesc = if ($Toolchain.ContainsKey('OptionalToolsDescription')) { $Toolchain.OptionalToolsDescription } else { ($Toolchain.OptionalToolchains -join ', ') }
+                            $ansO = (Read-Host "  Install optional companion tools ($optDesc)? [y/N]").Trim()
+                            $doOpt = ($ansO -imatch '^y')
+                        }
+                        $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -TargetDir $chosenDir -Preset $chosenPreset -InstallMode $chosenMode -RestoreConfig:$doRestore -ReinstallPackages:$doReinst -WithOptionalTools:$doOpt -DryRun:$script:DryRun
+                        Set-UiStatus -Message "Installed $($Toolchain.Name) [$chosenMode]" -Kind 'ok'
                     }
                     'update' {
-                        $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -IsUpdate -DryRun:$script:DryRun
-                        Set-UiStatus -Message "Updated $($Toolchain.Name)" -Kind 'ok'
+                        $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -InstallMode $effMode -IsUpdate -DryRun:$script:DryRun
+                        Set-UiStatus -Message "Updated $($Toolchain.Name) [$effMode]" -Kind 'ok'
                     }
                     'configure' {
-                        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -DryRun:$script:DryRun
+                        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -InstallMode $effMode -DryRun:$script:DryRun
                         Set-UiStatus -Message "Configured $($Toolchain.Name)" -Kind 'ok'
                     }
                     'apply-profile' {
@@ -678,28 +912,27 @@ function Show-ToolchainActionMenu {
                         }
                     }
                     'context-menu' {
-                        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -AddContextMenu -DryRun:$script:DryRun
+                        $null = Configure-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -InstallMode $effMode -AddContextMenu -DryRun:$script:DryRun
                         Set-UiStatus -Message "Registered Explorer context menu for $($Toolchain.Name)" -Kind 'ok'
                     }
-                    'verify-zip' {
-                        $rel = Resolve-ToolchainZip -Toolchain $Toolchain -Arch $script:Cfg.DefaultArch
-                        Write-Host "  [VERIFIED PORTABLE ZIP] $($Toolchain.Name) v$($rel.Version) ($($rel.Arch))" -ForegroundColor Green
+                    'verify-pkg' {
+                        $useArch = if ($script:Cfg.DefaultArch) { $script:Cfg.DefaultArch } else { Get-DetectedSystemArch }
+                        $rel = Resolve-ToolchainPackage -Toolchain $Toolchain -Arch $useArch -InstallMode $effMode
+                        Write-Host "  [VERIFIED $($rel.InstallMode.ToUpperInvariant())] $($Toolchain.Name) v$($rel.Version) ($($rel.Arch))" -ForegroundColor Green
+                        Write-Host "    Type     : $($rel.ArchiveType)"
                         Write-Host "    Asset    : $($rel.AssetName)"
                         Write-Host "    URL      : $($rel.DownloadUrl)"
                         Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<upstream unsigned>' })"
-                        Set-UiStatus -Message "Verified ZIP: $($rel.AssetName)" -Kind 'ok'
+                        Set-UiStatus -Message "Verified $($rel.InstallMode): $($rel.AssetName)" -Kind 'ok'
                     }
                     'uninstall-reg' {
-                        if ($script:DryRun -or (Confirm-PtmAction -Prompt "Remove official HKCU Registry, User PATH & Env vars for $($Toolchain.Name)?")) {
+                        if ($script:DryRun -or (Confirm-PtmAction -Prompt "Remove official HKCU Registry, User PATH & Env vars for portable $($Toolchain.Name)?")) {
                             $null = Uninstall-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -RegistryOnly -DryRun:$script:DryRun
-                            Set-UiStatus -Message "Cleaned Registry/PATH/Env for $($Toolchain.Name)" -Kind 'ok'
+                            Set-UiStatus -Message "Cleaned portable Registry/PATH/Env for $($Toolchain.Name)" -Kind 'ok'
                         }
                     }
-                    'uninstall-full' {
-                        if ($script:DryRun -or (Confirm-PtmAction -Prompt "PERMANENTLY delete $($Toolchain.Name) folder & data\ at '$($info.InstallDir)'?")) {
-                            $null = Uninstall-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -DryRun:$script:DryRun
-                            Set-UiStatus -Message "Uninstalled $($Toolchain.Name)" -Kind 'ok'
-                        }
+                    'uninstall-any' {
+                        Show-UniversalUninstallPicker -Toolchain $Toolchain
                     }
                 }
             } catch {
@@ -708,6 +941,7 @@ function Show-ToolchainActionMenu {
             }
             Wait-PtmFinish -NoPause:$noPause
             if ($script:CanReadKey) { try { [Console]::CursorVisible = $false } catch {} }
+            $needsRefresh   = $true
             $needsFullClear = $true
         }
     }
@@ -718,6 +952,8 @@ function Show-CategoryMenu {
 
     $idx            = 0
     $needsFullClear = $true
+    $needsRefresh   = $true
+    $statusMap      = @{}
 
     while ($true) {
         $c    = $script:C
@@ -726,17 +962,34 @@ function Show-CategoryMenu {
         $ptr  = [char]0x25B8
         $list = $Category.Toolchains
 
+        if ($needsRefresh) {
+            $arp = Get-WindowsUninstallEntries
+            $statusMap = @{}
+            foreach ($tc in $list) {
+                $found = @(Find-AllToolchainInstallations -Toolchain $tc -Config $script:Cfg -PreloadedUninstallEntries $arp)
+                if (@($found | Where-Object { $_.Type -eq 'Portable' }).Count -gt 0) {
+                    $statusMap[$tc.Id] = 'portable'
+                } elseif ($found.Count -gt 0) {
+                    $statusMap[$tc.Id] = 'system'
+                } else {
+                    $statusMap[$tc.Id] = 'none'
+                }
+            }
+            $needsRefresh = $false
+        }
+
         Build-HeaderBlock -Sb $sb -Subtitle "$($Category.Name) ($($list.Count))" -Width $w
 
         $idWidth   = 16
         $lblWidth  = [Math]::Max(20, $w - 19 - $idWidth)
 
-        $hotkeyPool = @('1','2','3','4','5','6','7','8','9','0','A','C','E','F','G','H','I','J','K','M','N','O','P','R','S','T','U','V','W','X','Y','Z')
+        $hotkeyPool = @('1','2','3','4','5','6','7','8','9','0','A','C','E','F','G','H','I','J','K','N','O','P','R','S','T','U','V','W','X','Y','Z')
         $keyMap     = @{}
 
         for ($i = 0; $i -lt $list.Count; $i++) {
             $tc     = $list[$i]
-            $info   = Get-InstalledToolchainInfo -Toolchain $tc -Config $script:Cfg
+            $stKind = $statusMap[$tc.Id]
+            $tModes = Get-ToolchainSupportedModes -Toolchain $tc
             $isSel  = ($i -eq $idx)
             $keyStr = if ($i -lt $hotkeyPool.Count) { $hotkeyPool[$i] } else { '-' }
             if ($keyStr -ne '-') { $keyMap[$keyStr] = $i }
@@ -744,12 +997,32 @@ function Show-CategoryMenu {
             $idPad  = (Format-Truncate -Text $tc.Id -MaxLen $idWidth).PadLeft($idWidth)
 
             if ($isSel) {
-                $stBadge = if ($info.Installed) { "$($c.GreenB)INSTALLED $($c.Norm)" } else { "$($c.Dim)PORTABLE  $($c.Norm)" }
+                $stBadge = switch ($stKind) {
+                    'portable' { "$($c.GreenB)INSTALLED $($c.Norm)" }
+                    'system'   { "$($c.AmberB)SYSTEM    $($c.Norm)" }
+                    default    {
+                        switch ($tModes.Label) {
+                            'STD+PORT' { "$($c.AccentB)STD+PORT  $($c.Norm)" }
+                            'STD-ONLY' { "$($c.AmberB)STD-ONLY  $($c.Norm)" }
+                            default    { "$($c.Dim)PORTABLE  $($c.Norm)" }
+                        }
+                    }
+                }
                 $line = " {0}{1}{2} [{3}] {4}{5} {6} {7}{8}{9} {10}{11}" -f `
                     $c.SelBg, $c.AccentB, $ptr, $keyStr, $c.Bright, $lblPad, `
                     $stBadge, $c.Norm, $c.Muted, $idPad, $c.Reset, $c.ClearLn
             } else {
-                $stBadge = if ($info.Installed) { "$($c.Green)INSTALLED $($c.Reset)" } else { "$($c.Dim)PORTABLE  $($c.Reset)" }
+                $stBadge = switch ($stKind) {
+                    'portable' { "$($c.Green)INSTALLED $($c.Reset)" }
+                    'system'   { "$($c.Amber)SYSTEM    $($c.Reset)" }
+                    default    {
+                        switch ($tModes.Label) {
+                            'STD+PORT' { "$($c.Accent)STD+PORT  $($c.Reset)" }
+                            'STD-ONLY' { "$($c.Amber)STD-ONLY  $($c.Reset)" }
+                            default    { "$($c.Dim)PORTABLE  $($c.Reset)" }
+                        }
+                    }
+                }
                 $line = "   {0}[{1}]{2} {3}{4}{2} {5} {6}{7}{2} {8}" -f `
                     $c.Accent, $keyStr, $c.Reset, $c.Text, $lblPad, `
                     $stBadge, $c.Dim, $idPad, $c.ClearLn
@@ -759,7 +1032,7 @@ function Show-CategoryMenu {
 
         $dot  = [char]0x00B7
         $jumpLabel = if ($list.Count -le 9) { "1-$($list.Count)" } elseif ($list.Count -eq 10) { '1-9/0' } else { '1-9/0/A+' }
-        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Manage $dot $jumpLabel Jump $dot / Search $dot B/Esc Back $dot D Dry-Run $dot Q Quit"
+        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Manage $dot $jumpLabel Jump $dot / Search $dot M Mode $dot B/Esc Back $dot D Dry-Run $dot Q Quit"
         Build-FooterBlock -Sb $sb -HintPlain $hint -Width $w
         Write-Frame -Sb $sb -FullClear:$needsFullClear
         $needsFullClear = $false
@@ -769,18 +1042,20 @@ function Show-CategoryMenu {
             'Escape'    { return 'back' }
             'UpArrow'   { $idx = ($idx - 1 + $list.Count) % $list.Count; continue }
             'DownArrow' { $idx = ($idx + 1) % $list.Count; continue }
-            'Enter'     { Show-ToolchainActionMenu -Toolchain $list[$idx]; $needsFullClear = $true; continue }
+            'Enter'     { Show-ToolchainActionMenu -Toolchain $list[$idx]; $needsRefresh = $true; $needsFullClear = $true; continue }
             default {
                 $ch = [char]::ToUpperInvariant($keyInfo.KeyChar)
                 if ($ch -eq 'B') { return 'back' }
                 if ($ch -eq 'Q') { return 'quit' }
+                if ($ch -eq 'M') { Toggle-LiveInstallMode; continue }
                 if ($ch -eq 'D') { Toggle-LiveDryRun; continue }
                 if ($ch -eq 'L') { Toggle-LiveLog; continue }
-                if ($ch -eq '/') { Show-SearchOverlay; $needsFullClear = $true; continue }
+                if ($ch -eq '/') { Show-SearchOverlay; $needsRefresh = $true; $needsFullClear = $true; continue }
                 $chStr = [string]$ch
                 if ($keyMap.ContainsKey($chStr)) {
                     $idx = $keyMap[$chStr]
                     Show-ToolchainActionMenu -Toolchain $list[$idx]
+                    $needsRefresh   = $true
                     $needsFullClear = $true
                 }
             }
@@ -884,6 +1159,7 @@ try {
             default {
                 $ch = [char]::ToUpperInvariant($keyInfo.KeyChar)
                 if ($ch -eq 'Q') { break }
+                if ($ch -eq 'M') { Toggle-LiveInstallMode; continue }
                 if ($ch -eq 'D') { Toggle-LiveDryRun; continue }
                 if ($ch -eq 'L') { Toggle-LiveLog; continue }
                 if ($ch -eq '/') { Show-SearchOverlay; $needsFullClear = $true; continue }

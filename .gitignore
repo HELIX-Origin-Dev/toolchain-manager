@@ -2,7 +2,8 @@
 logs/*.log
 logs/*.txt
 
-# Backups & exported manifests
+# Backups & exported manifests (never commit user SSH keys / configs / backups!)
+backups/
 *.bak
 portable-toolchains-manifest-*.json
 

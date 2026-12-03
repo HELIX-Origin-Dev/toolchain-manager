@@ -1,5 +1,5 @@
 # ==============================================================================
-# Category 6: Developer CLI Power-Tools (100% Pure Portable .zip Archives)
+# Category 6: Developer CLI Power-Tools (Official Installers + Portable ZIPs)
 # ==============================================================================
 
 return @{
@@ -23,6 +23,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('search', 'grep', 'rg', 'rust', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^ripgrep\b'); WingetIds = @('BurntSushi.ripgrep.MSVC', 'BurntSushi.ripgrep.GNU'); ScoopNames = @('ripgrep'); ChocoNames = @('ripgrep') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'BurntSushi/ripgrep' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -43,6 +44,7 @@ return @{
             DataSubDirs       = @()
             StripSingleTopDir = $true
             Tags              = @('find', 'search', 'fd', 'rust', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^fd\b'); WingetIds = @('sharkdp.fd'); ScoopNames = @('fd'); ChocoNames = @('fd') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'sharkdp/fd' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -67,6 +69,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('cat', 'viewer', 'bat', 'rust', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^bat\b'); WingetIds = @('sharkdp.bat'); ScoopNames = @('bat'); ChocoNames = @('bat') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'sharkdp/bat' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -78,14 +81,26 @@ return @{
             Id                = 'fzf'
             Aliases           = @()
             Name              = 'fzf (Fuzzy Finder)'
-            Summary           = 'Interactive command-line fuzzy finder (Windows ZIP + checksums.txt)'
+            Summary           = 'Interactive fuzzy finder (official MSI + optional Portable ZIP + checksums.txt)'
             FolderName        = 'fzf'
             CheckExe          = 'fzf.exe'
+            StandardCheckExe  = 'bin\fzf.exe'
             BinSubDirs        = @('.')
+            StandardBinSubDirs = @('bin')
             AppPathExes       = @('fzf.exe')
             DataSubDirs       = @()
             StripSingleTopDir = $true
             Tags              = @('fuzzy', 'search', 'fzf', 'go', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^fzf\b'); WingetIds = @('junegunn.fzf'); ScoopNames = @('fzf'); ChocoNames = @('fzf') }
+            ResolveInstaller  = {
+                param([string]$Version, [string]$Arch)
+                Resolve-GitHubInstallerRelease -Repo 'junegunn/fzf' -Version $Version -Arch $Arch `
+                    -SilentArgs '/i "{installer}" /qn /norestart APPLICATIONFOLDER="{install_dir}"' `
+                    -RequiresAdmin $true -AssetPatterns @{
+                        x64   = '^fzf-[0-9.]+-windows_amd64\.msi$'
+                        arm64 = '^fzf-[0-9.]+-windows_arm64\.msi$'
+                    }
+            }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'junegunn/fzf' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -109,6 +124,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('git', 'tui', 'lazygit', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^lazygit\b'); WingetIds = @('JesseDuffield.lazygit'); ScoopNames = @('lazygit'); ChocoNames = @('lazygit') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'jesseduffield/lazygit' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -121,10 +137,12 @@ return @{
             Id                = 'starship'
             Aliases           = @()
             Name              = 'Starship Prompt'
-            Summary           = 'Fast cross-shell prompt (official Windows ZIP + .sha256)'
+            Summary           = 'Fast cross-shell prompt (official MSI + optional Portable ZIP + .sha256)'
             FolderName        = 'Starship'
             CheckExe          = 'starship.exe'
+            StandardCheckExe  = 'bin\starship.exe'
             BinSubDirs        = @('.')
+            StandardBinSubDirs = @('bin')
             AppPathExes       = @('starship.exe')
             DataSubDirs       = @('config', 'cache')
             PortableEnv       = [ordered]@{
@@ -133,6 +151,17 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('prompt', 'shell', 'starship', 'rust', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^Starship\b'); WingetIds = @('Starship.Starship'); ScoopNames = @('starship'); ChocoNames = @('starship') }
+            ResolveInstaller  = {
+                param([string]$Version, [string]$Arch)
+                Resolve-GitHubInstallerRelease -Repo 'starship/starship' -Version $Version -Arch $Arch `
+                    -SilentArgs '/i "{installer}" /qn /norestart APPLICATIONFOLDER="{install_dir}"' `
+                    -RequiresAdmin $true -AssetPatterns @{
+                        x64   = '^starship-x86_64-pc-windows-msvc\.msi$'
+                        arm64 = '^starship-aarch64-pc-windows-msvc\.msi$'
+                        x86   = '^starship-i686-pc-windows-msvc\.msi$'
+                    }
+            }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'starship/starship' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -153,6 +182,7 @@ return @{
             DataSubDirs       = @()
             StripSingleTopDir = $true
             Tags              = @('runner', 'make', 'tasks', 'just', 'rust')
+            UninstallMatch    = @{ DisplayNames = @('^just\b'); WingetIds = @('Casey.Just'); ScoopNames = @('just'); ChocoNames = @('just') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'casey/just' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -176,6 +206,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('cd', 'navigation', 'zoxide', 'shell', 'rust')
+            UninstallMatch    = @{ DisplayNames = @('^zoxide\b'); WingetIds = @('ajeetdsouza.zoxide'); ScoopNames = @('zoxide'); ChocoNames = @('zoxide') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'ajeetdsouza/zoxide' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -196,6 +227,7 @@ return @{
             DataSubDirs       = @()
             StripSingleTopDir = $true
             Tags              = @('git', 'diff', 'pager', 'delta', 'rust')
+            UninstallMatch    = @{ DisplayNames = @('^(git-delta|delta)\b'); WingetIds = @('dandavison.delta'); ScoopNames = @('delta'); ChocoNames = @('delta') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'dandavison/delta' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -215,6 +247,7 @@ return @{
             DataSubDirs       = @('presets')
             StripSingleTopDir = $true
             Tags              = @('media', 'video', 'audio', 'ffmpeg', 'cli')
+            UninstallMatch    = @{ DisplayNames = @('^FFmpeg\b'); WingetIds = @('Gyan.FFmpeg', 'Gyan.FFmpeg.Essentials', 'BtbN.FFmpeg.GPL'); ScoopNames = @('ffmpeg'); ChocoNames = @('ffmpeg') }
             Resolve           = { param([string]$Version, [string]$Arch) Resolve-FfmpegZipRelease -Variant 'essentials' -Arch $Arch }
         }
     )

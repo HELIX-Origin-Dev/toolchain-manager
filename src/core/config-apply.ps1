@@ -209,10 +209,15 @@ function Invoke-ApplyToolchainConfiguration {
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
         [Parameter(Mandatory = $true)][string]$InstallDir,
         [Parameter(Mandatory = $true)][hashtable]$ResolvedConfig,
+        [string]$InstallMode = "portable",
         [switch]$DryRun
     )
 
+    $IsStd   = ($InstallMode -ieq "standard")
     $DataDir = Join-Path $InstallDir "data"
+    $HomeDir = $env:USERPROFILE
+    $AppData = $env:APPDATA
+    $Local   = $env:LOCALAPPDATA
     $Applied = [System.Collections.Generic.List[string]]::new()
 
     if ($DryRun) {
@@ -238,53 +243,62 @@ function Invoke-ApplyToolchainConfiguration {
         $Applied.Add("Env($($ExpEnv.Count))")
     }
 
-    # 2. Apply native per-toolchain config files inside <InstallDir>\data\
+    # 2. Apply native per-toolchain config files (portable data\ vs Standard host paths)
     $Secs  = $ResolvedConfig.Sections
     $Lists = $ResolvedConfig.Lists
+    $TcId  = $Toolchain.Id.ToLowerInvariant()
 
-    # VS Code / VS Code Insiders / VSCodium
+    # VS Code / VS Code Insiders / VSCodium (NEVER create <InstallDir>\data\ in Standard mode!)
     if ($Secs.Contains('Settings') -and $Secs['Settings'].Count -gt 0) {
-        $Path = Join-Path $DataDir "user-data\User\settings.json"
+        $Path = if ($IsStd) {
+            switch ($TcId) {
+                'vscode-insiders' { Join-Path $AppData "Code - Insiders\User\settings.json" }
+                'vscodium'        { Join-Path $AppData "VSCodium\User\settings.json" }
+                default           { Join-Path $AppData "Code\User\settings.json" }
+            }
+        } else {
+            Join-Path $DataDir "user-data\User\settings.json"
+        }
         if (Merge-JsonSettingsFile -Path $Path -Values $Secs['Settings'] -InstallDir $InstallDir) { $Applied.Add("settings.json") }
     }
 
     # Python pip.ini
     if ($Secs.Contains('Pip') -and $Secs['Pip'].Count -gt 0) {
-        $Path = Join-Path $DataDir "pip.ini"
+        $Path = if ($IsStd) { Join-Path $AppData "pip\pip.ini" } else { Join-Path $DataDir "pip.ini" }
         if (Merge-KeyValueFile -Path $Path -Values $Secs['Pip'] -InstallDir $InstallDir -Delimiter " = " -SectionHeader "[global]") { $Applied.Add("pip.ini") }
     }
 
     # Node.js npmrc
     if ($Secs.Contains('Npm') -and $Secs['Npm'].Count -gt 0) {
-        $Path = Join-Path $DataDir "npmrc"
+        $Path = if ($IsStd) { Join-Path $HomeDir ".npmrc" } else { Join-Path $DataDir "npmrc" }
         if (Merge-KeyValueFile -Path $Path -Values $Secs['Npm'] -InstallDir $InstallDir -Delimiter "=") { $Applied.Add("npmrc") }
     }
 
     # .NET NuGet.Config
     if ($Secs.Contains('NuGet') -and $Secs['NuGet'].Count -gt 0) {
-        $Path = Join-Path $DataDir "nuget\NuGet.Config"
+        $Path = if ($IsStd) { Join-Path $AppData "NuGet\NuGet.Config" } else { Join-Path $DataDir "nuget\NuGet.Config" }
         if (Apply-NuGetConfigSection -NuGetConfigPath $Path -Values $Secs['NuGet'] -InstallDir $InstallDir) { $Applied.Add("NuGet.Config") }
     }
 
-    # Go data\env
+    # Go env
     if ($Secs.Contains('GoEnv') -and $Secs['GoEnv'].Count -gt 0) {
-        $Path = Join-Path $DataDir "env"
-        if (Merge-KeyValueFile -Path $Path -Values $Secs['GoEnv'] -InstallDir $InstallDir -Delimiter "=") { $Applied.Add("data\env") }
+        $Path = if ($IsStd) { Join-Path $AppData "go\env" } else { Join-Path $DataDir "env" }
+        if (Merge-KeyValueFile -Path $Path -Values $Secs['GoEnv'] -InstallDir $InstallDir -Delimiter "=") { $Applied.Add("go\env") }
     }
 
     # Git / Git BusyBox
     if ($Secs.Contains('GitConfig') -and $Secs['GitConfig'].Count -gt 0) {
-        $Path = Join-Path $DataDir "gitconfig"
+        $Path = if ($IsStd) { Join-Path $HomeDir ".gitconfig" } else { Join-Path $DataDir "gitconfig" }
         if (Apply-GitConfigSection -GitConfigPath $Path -Values $Secs['GitConfig'] -InstallDir $InstallDir) { $Applied.Add("gitconfig") }
     }
     if ($Lists.Contains('GitIgnore') -and $Lists['GitIgnore'].Count -gt 0) {
-        $Path = Join-Path $DataDir "gitignore_global"
-        if (Merge-LineListFile -Path $Path -Items $Lists['GitIgnore'] -InstallDir $InstallDir -Header "# Portable Global Git Ignore") { $Applied.Add("gitignore_global") }
+        $Path = if ($IsStd) { Join-Path $HomeDir ".gitignore_global" } else { Join-Path $DataDir "gitignore_global" }
+        if (Merge-LineListFile -Path $Path -Items $Lists['GitIgnore'] -InstallDir $InstallDir -Header "# Global Git Ignore") { $Applied.Add("gitignore_global") }
     }
 
     # GitHub CLI (gh)
     if ($Secs.Contains('GhConfig') -and $Secs['GhConfig'].Count -gt 0) {
-        $Path = Join-Path $DataDir "config\config.yml"
+        $Path = if ($IsStd) { Join-Path $AppData "GitHub CLI\config.yml" } else { Join-Path $DataDir "config\config.yml" }
         if (Merge-KeyValueFile -Path $Path -Values $Secs['GhConfig'] -InstallDir $InstallDir -Delimiter ": ") { $Applied.Add("gh\config.yml") }
     }
 
@@ -332,24 +346,28 @@ function Invoke-ApplyToolchainConfiguration {
         if (Merge-LineListFile -Path $Path -Items $Lists['FdIgnore'] -InstallDir $InstallDir) { $Applied.Add("fdignore") }
     }
     if ($Lists.Contains('BatConfig') -and $Lists['BatConfig'].Count -gt 0) {
-        $Path = Join-Path $DataDir "config\config"
+        $Path = if ($IsStd) { Join-Path $AppData "bat\config" } else { Join-Path $DataDir "config\config" }
         if (Merge-LineListFile -Path $Path -Items $Lists['BatConfig'] -InstallDir $InstallDir) { $Applied.Add("bat\config") }
     }
     if ($Lists.Contains('StarshipToml') -and $Lists['StarshipToml'].Count -gt 0) {
-        $Path = Join-Path $DataDir "config\starship.toml"
+        $Path = if ($IsStd) { Join-Path $HomeDir ".config\starship.toml" } else { Join-Path $DataDir "config\starship.toml" }
         if (Merge-LineListFile -Path $Path -Items $Lists['StarshipToml'] -InstallDir $InstallDir) { $Applied.Add("starship.toml") }
     }
     if ($Lists.Contains('LazygitYml') -and $Lists['LazygitYml'].Count -gt 0) {
-        $Path = Join-Path $DataDir "config\config.yml"
+        $Path = if ($IsStd) { Join-Path $Local "lazygit\config.yml" } else { Join-Path $DataDir "config\config.yml" }
         if (Merge-LineListFile -Path $Path -Items $Lists['LazygitYml'] -InstallDir $InstallDir) { $Applied.Add("lazygit\config.yml") }
     }
     if ($Lists.Contains('InitLua') -and $Lists['InitLua'].Count -gt 0) {
-        $Path = Join-Path $DataDir "config\nvim\init.lua"
+        $Path = if ($IsStd) { Join-Path $Local "nvim\init.lua" } else { Join-Path $DataDir "config\nvim\init.lua" }
         if (Merge-LineListFile -Path $Path -Items $Lists['InitLua'] -InstallDir $InstallDir) { $Applied.Add("nvim\init.lua") }
+    }
+    if ($Lists.Contains('CargoConfig') -and $Lists['CargoConfig'].Count -gt 0) {
+        $Path = if ($IsStd) { Join-Path $InstallDir "cargo\config.toml" } else { Join-Path $DataDir "cargo\config.toml" }
+        if (Merge-LineListFile -Path $Path -Items $Lists['CargoConfig'] -InstallDir $InstallDir) { $Applied.Add("cargo\config.toml") }
     }
 
     if ($Applied.Count -gt 0) {
-        Write-Log "Applied modular configuration for '$($Toolchain.Id)': $($Applied -join ', ')." "SUCCESS"
+        Write-Log "Applied modular configuration [$InstallMode] for '$($Toolchain.Id)': $($Applied -join ', ')." "SUCCESS"
     }
     return ,$Applied
 }

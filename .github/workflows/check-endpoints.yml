@@ -1,4 +1,4 @@
-name: Upstream Pure-ZIP Endpoint Health Check
+name: Upstream Installer & Portable Endpoint Health Check
 
 on:
   schedule:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify-endpoints:
-    name: Verify All Built-In Portable .zip Toolchain Endpoints
+    name: Verify All Built-In Standard Installer & Portable Endpoints
     runs-on: windows-latest
     defaults:
       run:
@@ -24,7 +24,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Verify every catalog toolchain resolves to a pure portable .zip
+      - name: Verify every catalog toolchain resolves cleanly across supported modes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -39,19 +39,44 @@ jobs:
 
           $All      = Get-PtmAllToolchains
           $Failures = [System.Collections.Generic.List[string]]::new()
+          $Checked  = 0
 
           foreach ($tc in $All) {
-            try {
-              $rel = Resolve-ToolchainZip -Toolchain $tc -Arch "x64"
-              if ($rel.AssetName -notmatch '\.zip$') { throw "Non-ZIP asset: $($rel.AssetName)" }
-              Write-Host ("[OK]   {0,-16} -> {1} (v{2})" -f $tc.Id, $rel.AssetName, $rel.Version)
-            } catch {
-              $Failures.Add("$($tc.Id): $_")
-              Write-Host ("[FAIL] {0,-16} -> $_" -f $tc.Id) -ForegroundColor Red
+            $modes = Get-ToolchainSupportedModes -Toolchain $tc
+            if ($modes.HasOfficialInstaller) {
+              try {
+                $rel = Resolve-ToolchainPackage -Toolchain $tc -Arch "x64" -InstallMode "standard"
+                if ([string]::IsNullOrWhiteSpace([string]$rel.SilentArgs)) {
+                  throw "Standard installer missing SilentArgs: $($rel.AssetName)"
+                }
+                Write-Host ("[OK][STD]  {0,-16} -> {1} (v{2}, {3})" -f $tc.Id, $rel.AssetName, $rel.Version, $rel.InstallerKind)
+                $Checked++
+              } catch {
+                $Failures.Add("$($tc.Id) [standard]: $_")
+                Write-Host ("[FAIL][STD] {0,-16} -> $_" -f $tc.Id) -ForegroundColor Red
+              }
+            }
+            if ($modes.HasPortablePackage) {
+              try {
+                $rel = Resolve-ToolchainPackage -Toolchain $tc -Arch "x64" -InstallMode "portable"
+                $atype = if ($rel.ContainsKey('ArchiveType') -and $rel.ArchiveType) { [string]$rel.ArchiveType } else { 'zip' }
+                if ($atype -eq 'portable-installer') {
+                  if ([string]::IsNullOrWhiteSpace([string]$rel.SilentPortableArgs) -or [string]::IsNullOrWhiteSpace([string]$rel.ExpectedHash)) {
+                    throw "Silent portable-mode installer missing SilentPortableArgs or checksum: $($rel.AssetName)"
+                  }
+                } elseif ($rel.AssetName -notmatch '\.zip$') {
+                  throw "Non-ZIP portable asset: $($rel.AssetName)"
+                }
+                Write-Host ("[OK][PORT] {0,-16} -> {1} (v{2}, {3})" -f $tc.Id, $rel.AssetName, $rel.Version, $atype)
+                $Checked++
+              } catch {
+                $Failures.Add("$($tc.Id) [portable]: $_")
+                Write-Host ("[FAIL][PORT] {0,-16} -> $_" -f $tc.Id) -ForegroundColor Red
+              }
             }
           }
 
           if ($Failures.Count -gt 0) {
-            throw ("Upstream endpoint check failed for $($Failures.Count) toolchain(s):`n" + ($Failures -join "`n"))
+            throw ("Upstream endpoint check failed for $($Failures.Count) endpoint(s):`n" + ($Failures -join "`n"))
           }
-          Write-Host "[PASS] Verified all $($All.Count) built-in portable .zip endpoints."
+          Write-Host "[PASS] Verified $Checked endpoint(s) across all $($All.Count) built-in toolchains."

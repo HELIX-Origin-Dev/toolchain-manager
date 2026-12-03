@@ -1,8 +1,9 @@
 # ==============================================================================
-# Filesystem Utility: Strict Portable ZIP-Only Download, Verify, Extract & Delete
+# Filesystem Utility: Package & Silent Installer Download, Verify, Extract & Delete
 # ==============================================================================
-# Enforces pure portable .zip archives only: rejects SFX (.7z.exe), installers
-# (.exe, .msi, .msix), and verifies PKZIP magic bytes + SHA-256/SHA-512 hashes.
+# Supports official silent installers (.exe / .msi) and portable .zip archives.
+# Verifies file headers (PKZIP / Windows PE / MSI) and SHA-256 / SHA-512 hashes,
+# while blocking unsupported self-extracting .7z.exe stubs.
 
 if (-not (Get-Command -Name Write-Log -ErrorAction SilentlyContinue)) {
     . "$(Split-Path -Path $PSScriptRoot -Parent)\event\logger.ps1"
@@ -37,10 +38,68 @@ function Assert-PortableZipAsset {
     )
 
     if (-not (Test-PortableZipUrl -AssetNameOrUrl $AssetName)) {
-        throw "Blocked non-ZIP asset '$AssetName'. Portable Toolchain Manager strictly requires pure portable .zip archives (SFX .7z.exe and installers are prohibited)."
+        throw "Invalid .zip asset '$AssetName': expected a pure .zip archive."
     }
-    if (-not [string]::IsNullOrWhiteSpace($DownloadUrl) -and ($DownloadUrl -imatch '\.(7z\.exe|exe|msi)(?:[?#]|$)')) {
-        throw "Blocked non-ZIP download URL '$DownloadUrl'. SFX archives and installers are prohibited."
+    if (-not [string]::IsNullOrWhiteSpace($DownloadUrl) -and ($DownloadUrl -imatch '\.7z\.exe(?:[?#]|$)')) {
+        throw "Blocked SFX archive download URL '$DownloadUrl'. Self-extracting .7z.exe archives are not supported."
+    }
+}
+
+function Test-FileIsWindowsInstaller {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath
+    )
+
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+    $Buf = New-Object byte[] 4
+    $Fs  = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $Read = $Fs.Read($Buf, 0, 4)
+        if ($Read -lt 4) { return $false }
+        # Windows PE executable: MZ (0x4D 0x5A)
+        $IsPe  = ($Buf[0] -eq 0x4D -and $Buf[1] -eq 0x5A)
+        # Windows Installer MSI (OLE Compound File): D0 CF 11 E0
+        $IsMsi = ($Buf[0] -eq 0xD0 -and $Buf[1] -eq 0xCF -and $Buf[2] -eq 0x11 -and $Buf[3] -eq 0xE0)
+        return ($IsPe -or $IsMsi)
+    } finally {
+        $Fs.Dispose()
+    }
+}
+
+function Assert-SilentInstallerAsset {
+    param(
+        [Parameter(Mandatory = $true)][string]$AssetName,
+        [Parameter(Mandatory = $true)][string]$SilentArgs,
+        [string]$DownloadUrl = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SilentArgs)) {
+        throw "Blocked installer '$AssetName': SilentArgs is required so every installation runs silently."
+    }
+    if ($AssetName -imatch '\.7z\.exe$' -or $DownloadUrl -imatch '\.7z\.exe(?:[?#]|$)') {
+        throw "Blocked SFX archive '$AssetName'. Self-extracting .7z.exe archives are not allowed."
+    }
+    if ($AssetName -inotmatch '\.(exe|msi)$') {
+        throw "Unsupported silent installer asset '$AssetName' (expected official .exe or .msi with silent custom-directory flags)."
+    }
+}
+
+function Assert-SilentPortableInstallerAsset {
+    param(
+        [Parameter(Mandatory = $true)][string]$AssetName,
+        [Parameter(Mandatory = $true)][string]$SilentPortableArgs,
+        [string]$DownloadUrl = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SilentPortableArgs)) {
+        throw "Blocked portable-mode installer '$AssetName': SilentPortableArgs is required so installers always run silently."
+    }
+    if ($AssetName -imatch '\.7z\.exe$' -or $DownloadUrl -imatch '\.7z\.exe(?:[?#]|$)') {
+        throw "Blocked SFX archive '$AssetName'. Self-extracting .7z.exe archives are not allowed."
+    }
+    if ($AssetName -inotmatch '\.exe$') {
+        throw "Unsupported silent portable-mode installer asset '$AssetName' (expected official .exe with silent portable flags)."
     }
 }
 
@@ -73,11 +132,20 @@ function Invoke-FileDownloadWithProgress {
 
         [string]$TaskLabel = "Downloading",
 
-        [int]$TimeoutMinutes = 20
+        [int]$TimeoutMinutes = 20,
+
+        [switch]$AllowSilentPortableInstaller,
+
+        [switch]$AllowSilentInstaller
     )
 
-    if ($Uri -imatch '\.(7z\.exe|exe|msi)(?:[?#]|$)') {
-        throw "Refusing to download executable/SFX archive: '$Uri'. Only portable .zip archives are permitted."
+    $IsInstallerDownload = $AllowSilentPortableInstaller.IsPresent -or $AllowSilentInstaller.IsPresent
+
+    if ($Uri -imatch '\.7z\.exe(?:[?#]|$)') {
+        throw "Refusing to download SFX archive: '$Uri'."
+    }
+    if (-not $IsInstallerDownload -and ($Uri -imatch '\.(exe|msi)(?:[?#]|$)')) {
+        throw "Expected a .zip archive URL, but received installer '$Uri' without -AllowSilentInstaller."
     }
 
     Write-Log "Initiating HTTP GET download: '$Uri' -> '$OutFile'" "DEBUG"
@@ -98,7 +166,7 @@ function Invoke-FileDownloadWithProgress {
 
     $Client = [System.Net.Http.HttpClient]::new($Handler)
     $Client.Timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
-    $Client.DefaultRequestHeaders.UserAgent.ParseAdd("Portable-Toolchain-Manager-PS7/1.0")
+    $Client.DefaultRequestHeaders.UserAgent.ParseAdd("Toolchain-Manager-PS7/1.0")
 
     try {
         $Response = $Client.GetAsync($Uri, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
@@ -109,8 +177,11 @@ function Invoke-FileDownloadWithProgress {
         $TotalBytes  = if ($Response.Content.Headers.ContentLength) { [long]$Response.Content.Headers.ContentLength } else { 0L }
         $TotalMB     = [Math]::Round($TotalBytes / 1MB, 1)
 
-        if ($FinalUri -imatch '\.(7z\.exe|exe|msi)(?:[?#]|$)') {
-            throw "Redirected URL '$FinalUri' points to an executable/SFX installer, which is prohibited."
+        if ($FinalUri -imatch '\.7z\.exe(?:[?#]|$)') {
+            throw "Redirected URL '$FinalUri' points to an unsupported .7z.exe SFX archive."
+        }
+        if (-not $IsInstallerDownload -and ($FinalUri -imatch '\.(exe|msi)(?:[?#]|$)')) {
+            throw "Redirected URL '$FinalUri' points to an installer, but a .zip archive was expected."
         }
 
         $InStream   = $Response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
@@ -146,7 +217,11 @@ function Invoke-FileDownloadWithProgress {
             throw "Downloaded file is empty (0 bytes) from '$FinalUri'."
         }
 
-        if (-not (Test-FileIsPkZip -FilePath $PartFile)) {
+        if ($IsInstallerDownload) {
+            if (-not (Test-FileIsWindowsInstaller -FilePath $PartFile)) {
+                throw "Downloaded installer from '$FinalUri' failed Windows PE/MSI header verification."
+            }
+        } elseif (-not (Test-FileIsPkZip -FilePath $PartFile)) {
             throw "Downloaded file from '$FinalUri' failed PKZIP magic-byte verification (not a genuine .zip archive)."
         }
 
@@ -158,7 +233,8 @@ function Invoke-FileDownloadWithProgress {
         $FinalMB  = [Math]::Round($Downloaded / 1MB, 1)
         $AvgSpeed = [Math]::Round($FinalMB / [Math]::Max(0.1, $Sw.Elapsed.TotalSeconds), 1)
         Show-WgetProgress -Task $TaskLabel -Percent 100 -Stats ("{0:N1}MB ({1:N1}MB/s)" -f $FinalMB, $AvgSpeed) -Complete
-        Write-Log "Download completed (verified PKZIP): $Downloaded bytes ($FinalMB MB) in $([Math]::Round($Sw.Elapsed.TotalSeconds, 2))s" "SUCCESS"
+        $KindTag = if ($IsInstallerDownload) { "verified installer" } else { "verified PKZIP" }
+        Write-Log "Download completed ($KindTag): $Downloaded bytes ($FinalMB MB) in $([Math]::Round($Sw.Elapsed.TotalSeconds, 2))s" "SUCCESS"
 
         return @{
             Path         = $OutFile

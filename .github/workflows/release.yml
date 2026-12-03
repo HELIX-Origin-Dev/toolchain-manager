@@ -55,7 +55,7 @@ jobs:
 
           $SafeTag      = ($Tag -replace '[^a-zA-Z0-9._-]', '-')
           $IsPrerelease = if ($SafeTag -match '-') { "true" } else { "false" }
-          $ZipName      = "portable-toolchain-manager-$SafeTag.zip"
+          $ZipName      = "toolchain-manager-$SafeTag.zip"
           $ShaName      = "$ZipName.sha256"
           $IsoDate      = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
 
@@ -75,7 +75,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          foreach ($Req in @("README.txt", "PortableToolchainManager.bat", "config", "profiles", "src")) {
+          foreach ($Req in @("README.txt", "ToolchainManager.bat", "config", "profiles", "src")) {
             if (-not (Test-Path -LiteralPath $Req)) { throw "Required runtime path missing: $Req" }
           }
 
@@ -96,19 +96,19 @@ jobs:
           $ErrorActionPreference = "Stop"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-          $StageDir = Join-Path $env:RUNNER_TEMP "stage-portable-toolchain-manager"
+          $StageDir = Join-Path $env:RUNNER_TEMP "stage-toolchain-manager"
           $DistDir  = Join-Path $env:RUNNER_TEMP "dist"
           if (Test-Path $StageDir) { Remove-Item -Path $StageDir -Recurse -Force }
           if (Test-Path $DistDir)  { Remove-Item -Path $DistDir  -Recurse -Force }
           New-Item -ItemType Directory -Path $StageDir, $DistDir -Force | Out-Null
 
-          Copy-Item -LiteralPath "README.txt", "PortableToolchainManager.bat" -Destination $StageDir -Force
+          Copy-Item -LiteralPath "README.txt", "ToolchainManager.bat" -Destination $StageDir -Force
           Copy-Item -LiteralPath "config", "profiles", "src" -Destination $StageDir -Recurse -Force
 
           $StagedFiles = Get-ChildItem -Path $StageDir -Recurse -File
           foreach ($F in $StagedFiles) {
             $Rel = $F.FullName.Substring($StageDir.Length + 1)
-            if ($Rel -match '(?i)\.md$' -or $Rel -match '(?i)^(\.git|\.github|docs|logs|tests)(\\|$)' -or $Rel -ieq 'plan.txt') {
+            if ($Rel -match '(?i)\.md$' -or $Rel -match '(?i)^(\.git|\.github|backups|docs|logs|tests)(\\|$)' -or $Rel -ieq 'plan.txt') {
               throw "Forbidden non-runtime file leaked into release stage: $Rel"
             }
           }
@@ -173,7 +173,7 @@ jobs:
             $CompareUrl  = if (-not [string]::IsNullOrWhiteSpace($PrevTag)) { "$RepoUrl/compare/$PrevTag...$Tag" } else { "$RepoUrl/commits/$Tag" }
 
             $Body = @(
-              "# 🎉 Portable Toolchain Manager $Tag",
+              "# 🎉 Toolchain Manager $Tag",
               "",
               "## 📊 Release at a glance",
               "",
@@ -193,7 +193,7 @@ jobs:
               "## 🔗 Links",
               "",
               "- **Repository:** $RepoUrl",
-              "- **Documentation:** https://portable-toolchain-manager.helix-origin.club/",
+              "- **Documentation:** https://toolchain-manager.helix-origin.club/",
               "- **Changelog:** $RepoUrl/blob/main/CHANGELOG.md",
               "- **Organization Portal:** https://www.helix-origin.club/",
               "",
@@ -209,7 +209,7 @@ jobs:
       - name: Upload packaged build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: portable-toolchain-manager-${{ steps.meta.outputs.tag }}
+          name: toolchain-manager-${{ steps.meta.outputs.tag }}
           path: |
             ${{ steps.pack.outputs.zip_path }}
             ${{ steps.pack.outputs.sha_path }}
@@ -233,7 +233,7 @@ jobs:
             gh release upload $Tag $ZipPath $ShaPath --clobber
             gh release edit $Tag --notes-file $NotesFile
           } else {
-            $ArgsList = @("release", "create", $Tag, $ZipPath, $ShaPath, "--title", "Portable Toolchain Manager $Tag", "--notes-file", $NotesFile)
+            $ArgsList = @("release", "create", $Tag, $ZipPath, $ShaPath, "--title", "Toolchain Manager $Tag", "--notes-file", $NotesFile)
             if ($Prerelease) { $ArgsList += "--prerelease" }
             & gh @ArgsList
           }

@@ -63,19 +63,14 @@ jobs:
           }
           Write-Host "[PASS] PSScriptAnalyzer found 0 Error-level issues."
 
-      - name: Run Pester 5 Unit & Integration Test Suite
+      - name: Run Pester 5 Modular Test Suite
         run: |
           $ErrorActionPreference = "Stop"
           $Pester5 = Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' }
           if (-not $Pester5) {
             Install-Module -Name Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
           }
-          Import-Module Pester -MinimumVersion 5.0.0 -Force
-          $Config = New-PesterConfiguration
-          $Config.Run.Path = ".\tests\PortableToolchainManager.Tests.ps1"
-          $Config.Run.Exit = $true
-          $Config.Output.Verbosity = "Detailed"
-          Invoke-Pester -Configuration $Config
+          pwsh -NoProfile -File ".\tests\Run-Tests.ps1" --all --pester --verbose
 
       - name: Verify Markdown documentation links & release allowlist
         run: |

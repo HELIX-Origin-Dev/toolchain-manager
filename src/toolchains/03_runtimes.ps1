@@ -1,12 +1,12 @@
 # ==============================================================================
-# Category 3: Modern Runtimes & SDKs (100% Pure Portable .zip Archives)
+# Category 3: Modern Runtimes & SDKs (Official Portable .zip Archives)
 # ==============================================================================
 
 return @{
     MenuKey     = '3'
     CategoryId  = 'runtimes'
     Name        = 'Modern Runtimes & SDKs'
-    Description = 'Bun, Deno, Zig, uv (Python), Flutter & Dart SDK'
+    Description = 'Bun, Deno, Zig, uv (Python), Flutter & Dart, Android SDK CLI'
     Toolchains  = @(
         @{
             Id                = 'bun'
@@ -24,6 +24,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('javascript', 'typescript', 'bun', 'runtime', 'bundler')
+            UninstallMatch    = @{ DisplayNames = @('^Bun\b'); WingetIds = @('Oven-sh.Bun'); ScoopNames = @('bun'); ChocoNames = @('bun') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'oven-sh/bun' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -49,6 +50,7 @@ return @{
             PortableFlagEnv   = @{ DENO_NO_UPDATE_CHECK = '1' }
             StripSingleTopDir = $true
             Tags              = @('javascript', 'typescript', 'deno', 'runtime')
+            UninstallMatch    = @{ DisplayNames = @('^Deno\b'); WingetIds = @('DenoLand.Deno'); ScoopNames = @('deno'); ChocoNames = @('deno') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'denoland/deno' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -71,6 +73,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('zig', 'systems', 'compiler', 'c-cpp')
+            UninstallMatch    = @{ DisplayNames = @('^Zig\b'); WingetIds = @('zig.zig'); ScoopNames = @('zig'); ChocoNames = @('zig') }
             Resolve           = { param([string]$Version, [string]$Arch) Resolve-ZigZipRelease -Version $Version -Arch $Arch }
         },
         @{
@@ -92,6 +95,7 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('python', 'uv', 'pip', 'venv', 'astral')
+            UninstallMatch    = @{ DisplayNames = @('^uv\b'); WingetIds = @('astral-sh.uv'); ScoopNames = @('uv'); ChocoNames = @('uv') }
             Resolve           = {
                 param([string]$Version, [string]$Arch)
                 Resolve-GitHubZipRelease -Repo 'astral-sh/uv' -Version $Version -Arch $Arch -AssetPatterns @{
@@ -117,7 +121,28 @@ return @{
             }
             StripSingleTopDir = $true
             Tags              = @('flutter', 'dart', 'mobile', 'desktop', 'sdk')
+            UninstallMatch    = @{ DisplayNames = @('^Flutter\b'); WingetIds = @('Google.Flutter'); ScoopNames = @('flutter'); ChocoNames = @('flutter') }
             Resolve           = { param([string]$Version, [string]$Arch) Resolve-FlutterZipRelease -Version $Version -Arch $Arch }
+        },
+        @{
+            Id                = 'android-sdk'
+            Aliases           = @('android', 'sdkmanager', 'adb')
+            Name              = 'Android SDK Command-Line Tools'
+            Summary           = 'Official Google Android SDK command-line tools ZIP (sdkmanager, avdmanager) & ANDROID_HOME'
+            FolderName        = 'AndroidSDK'
+            CheckExe          = 'bin\sdkmanager.bat'
+            BinSubDirs        = @('bin', 'platform-tools')
+            AppPathExes       = @()
+            DataSubDirs       = @('android-home', 'avd')
+            PortableEnv       = [ordered]@{
+                ANDROID_HOME      = '{install_dir}'
+                ANDROID_USER_HOME = '{data_dir}\android-home'
+                ANDROID_AVD_HOME  = '{data_dir}\avd'
+            }
+            StripSingleTopDir = $true
+            Tags              = @('android', 'mobile', 'sdk', 'google', 'adb', 'sdkmanager')
+            UninstallMatch    = @{ DisplayNames = @('^Android SDK\b'); WingetIds = @('Google.AndroidStudio'); ScoopNames = @('android-clt'); ChocoNames = @('android-sdk') }
+            Resolve           = { param([string]$Version, [string]$Arch) Resolve-AndroidCmdLineZipRelease -Version $Version -Arch $Arch }
         }
     )
 }

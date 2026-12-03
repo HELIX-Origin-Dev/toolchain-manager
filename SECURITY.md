@@ -12,6 +12,6 @@ Please report vulnerabilities privately via **Security → Advisories → Report
 
 ## Safeguards
 
-- **Strict Portable `.zip` Only:** Refuses `.7z.exe` SFX executables, `.exe` installers, and `.msi` packages at URL resolution and verifies PKZIP magic bytes (`50 4B 03 04`) before extraction.
-- **Checksum Verification:** Verifies official SHA-256 / SHA-512 hashes before extraction whenever published upstream.
-- **Zip Slip & Boundary Protection:** Enforces strict canonical path containment on extraction and exact directory-boundary matching on `HKCU` registry and User `PATH` cleanup.
+- **Header & Asset Verification:** Verifies Windows PE (`MZ`) / MSI OLE headers for official silent installers (`Standard` mode) and PKZIP magic bytes (`50 4B 03 04`) for portable `.zip` archives (`Portable` mode), while strictly blocking `.7z.exe` SFX stubs and non-silent installers.
+- **Checksum Verification:** Verifies official SHA-256 / SHA-512 hashes before installation or extraction whenever published upstream.
+- **Zip Slip & Boundary Protection:** Enforces strict canonical path containment on extraction, system-directory protection during external uninstall, and exact directory-boundary matching on `HKCU` registry, User `PATH`, and User environment cleanup.
