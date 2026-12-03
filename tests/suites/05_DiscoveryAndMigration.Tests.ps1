@@ -76,6 +76,14 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
                 Set-Content -Path (Join-Path $foreignDir 'toolchain-portable.json') -Encoding UTF8
             (Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $foreignDir -Config $cfg) | Should -Be $foreignDir
 
+            # Refuse recursive target if immediate children hold sibling managed toolchains.
+            $siblingDir = Join-Path $foreignDir 'OtherTool'
+            New-Item -ItemType Directory -Path $siblingDir -Force | Out-Null
+            @{ id = 'other-tool'; installMode = 'portable' } | ConvertTo-Json |
+                Set-Content -Path (Join-Path $siblingDir 'toolchain-portable.json') -Encoding UTF8
+            { Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $foreignDir -Config $cfg } |
+                Should -Throw '*parent container holding sibling managed toolchain*'
+
             # A canonical legacy install below Program Files is allowed without a marker,
             # while Program Files itself remains protected (no filesystem write needed).
             $pfCfg = @{ BaseInstallDir = 'C:\Program Files\Toolchains'; ScriptRoot = $script:RepoRoot }
@@ -118,6 +126,12 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
             $rustHits = @(Find-AllToolchainInstallations -Toolchain $rust -Config $cfg -TargetDir $rustDir -PreloadedUninstallEntries @())
             $rustHits.Count | Should -BeGreaterOrEqual 1
             $rustHits[0].DisplayName | Should -Match 'Managed Standard'
+
+            # Parent discovery when CheckExe is at root and PATH points to BinSubDir (e.g. VSCode\bin -> VSCode\Code.exe)
+            $vscBin = Join-Path $stdDir 'bin'
+            New-Item -ItemType Directory -Path $vscBin -Force | Out-Null
+            $resolvedRoot = Resolve-ToolchainRootFromPathSegment -PathSegment $vscBin -Toolchain $vsc -CheckCandidates @($vsc.CheckExe)
+            $resolvedRoot | Should -Be $stdDir
         } finally {
             if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
         }

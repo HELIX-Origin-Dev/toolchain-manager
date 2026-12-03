@@ -36,6 +36,21 @@ function Assert-ManagedToolchainDestructiveTarget {
         }
     }
 
+    # Refuse if immediate child folders hold other managed toolchains (parent container guard)
+    foreach ($ChildDir in @(Get-ChildItem -LiteralPath $Full -Directory -ErrorAction SilentlyContinue)) {
+        $ChildMetaPath = Join-Path $ChildDir.FullName 'toolchain-portable.json'
+        if (Test-Path -LiteralPath $ChildMetaPath -PathType Leaf) {
+            try {
+                $ChildMeta = Get-Content -LiteralPath $ChildMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($ChildMeta.id -and ([string]$ChildMeta.id) -ine [string]$Toolchain.Id) {
+                    throw "Refusing to delete or clear '$Full': it is a parent container holding sibling managed toolchain '$($ChildMeta.id)' at '$($ChildDir.FullName)'."
+                }
+            } catch {
+                if ($_.Exception.Message -like 'Refusing to delete or clear*') { throw }
+            }
+        }
+    }
+
     # Legacy installs without metadata are allowed only at the canonical configured
     # toolchain path, never at an arbitrary user-supplied directory.
     if (-not $IsManaged) {
