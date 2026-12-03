@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 - **Dual-Mode Engine (Official Silent Installer First + Optional Portable Mode):**
-  - Default `standard` mode (`DefaultInstallMode = standard`, `--mode standard`, `--standard`, TUI `M` toggle) uses official vendor silent installers (`.exe` / `.msi`) targeting the user-chosen installation directory across 16 built-in toolchains (`vs-community`, `vs-buildtools`, `vscode`, `vscode-insiders`, `vscodium`, `neovim`, `python`, `nodejs`, `go`, `java`, `rust`, `cmake`, `git`, `gh`, `fzf`, `starship`) with PE/MSI header verification, official SHA-256/SHA-512 checksum checks, and automatic UAC elevation only when required.
-  - Optional `portable` mode (`--mode portable`, `--portable`, TUI `M` toggle, or `InstallMode = portable` in `config\toolchains\<id>.ini`) keeps self-contained `<InstallDir>\data\` isolation via pure `.zip` archives or silent portable-mode installers (`rustup-init.exe`). Toolchains without a portable distribution (`STD-ONLY`) cleanly omit portable mode; standalone `.zip`-only upstream tools install cleanly in Portable mode.
+  - Default `standard` mode (`--mode standard`, `--standard`, TUI `M` toggle) uses official vendor silent installers (`.exe` / `.msi`) targeting the user-chosen installation directory across 22 built-in toolchains (`vs-community`, `vs-buildtools`, `vscode`, `vscode-insiders`, `vscodium`, `neovim`, `python`, `nodejs`, `go`, `java`, `rust`, `ruby`, `llvm`, `cmake`, `git`, `gh`, `fzf`, `starship`, `postgresql`, `mariadb`, `mongodb`, `ollama`) with PE/MSI header verification, official SHA-256/SHA-512 checksum checks, and automatic UAC elevation only when required.
+  - Optional `portable` mode (`--mode portable`, `--portable`, TUI `M` toggle, or `InstallMode = portable` in `config\toolchains\<id>.ini`) keeps self-contained `<InstallDir>\data\` isolation via pure `.zip` archives or silent portable-mode installers (`rustup-init.exe`) across 47 portable-capable toolchains. Toolchains without a portable distribution (`STD-ONLY`) cleanly omit portable mode; standalone `.zip`-only upstream tools install cleanly in Portable mode.
 - **Expanded Catalog (8 Categories · 51 Toolchains):**
   - Added **Category 7: Databases & SQL Engines** (`src\toolchains\07_databases.ps1`): **PostgreSQL** (`STD+PORT`), **MariaDB** (`STD+PORT`), **MongoDB Community Server** (`STD+PORT`), **SQLite CLI Tools** (`PORTABLE`), and **DuckDB CLI** (`PORTABLE`).
   - Added **Category 8: Local AI & LLM Runtimes** (`src\toolchains\08_ai_llm.ps1`): **Ollama** (`STD+PORT`), **llama.cpp** (`PORTABLE`), and **whisper.cpp** (`PORTABLE`).
@@ -19,17 +21,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Prompt-Ready Empty Default Configs & Install/Uninstall Verification:** Left `BaseInstallDir`, `DefaultInstallMode`, and `DefaultArch` blank in `config\manager.ini` so interactive TUI prompts work out of the box (with OS arch auto-detection and `%LOCALAPPDATA%\Toolchains` CLI fallback); scoped managed HKCU registry writes to Portable mode (letting official installers own registry keys in Standard mode) and added `Test-ToolchainInstallVerification` & `Test-ToolchainUninstallVerification`.
 - **Visual Studio Support (`vs-community` & `vs-buildtools`):** Silent custom-directory installs via Microsoft's official release channel (`https://aka.ms/vs/17/release/channel`, `vs_Setup.exe` + SHA-256, `--installPath`, `--cachePath`, `--sharedPath`) with modular `[Workloads]` INI configs (`config\toolchains\vs-*.ini`) and workload profiles (`desktop-cpp`, `desktop-dotnet`, `web-net`, `game-cpp`, `cpp-tools`, `dotnet-build`, `web-build`) plus silent Visual Studio Installer uninstallation.
 - **Rust (`rust` via `rustup-init.exe`):** Official silent `rustup-init.exe` with mandatory SHA-256 verification supporting both Standard (`{install_dir}\rustup` & `{install_dir}\cargo`) and Portable (`{data_dir}\rustup` & `{data_dir}\cargo`) modes, plus `config\toolchains\rust.ini` and `profiles\rust\*.ini`.
-- **Universal Multi-Source Discovery & Uninstaller (`src\core\discovery.ps1`):** Detects and removes **any** existing installation of a selected toolchain — Managed/Portable installs, Windows MSI/EXE installers (`HKCU`, `HKLM`, `WOW6432Node`), Visual Studio Installer instances, Winget, Scoop, Chocolatey, and external `PATH` binaries — with explicit `UninstallMatch` metadata across all 40 built-in toolchains, interactive TUI picker (`[9]`), enhanced `--status [id]`, and `--portable-only`.
+- **Universal Multi-Source Discovery & Uninstaller (`src\core\discovery.ps1`):** Detects and removes **any** existing installation of a selected toolchain — Managed/Portable installs, Windows MSI/EXE installers (`HKCU`, `HKLM`, `WOW6432Node`), Visual Studio Installer instances, Winget, Scoop, Chocolatey, and external `PATH` binaries — with explicit `UninstallMatch` metadata across all 51 built-in toolchains, interactive TUI picker (`[9]`), enhanced `--status [id]`, and `--portable-only`.
 - **Optional Config Backup & Path-Remapping Migration (`src\core\migration.ps1`):** `--save-config`, `--restore-config`, and `--reinstall-packages` preserve internal configs, SSH keys, and rc files into git-ignored `backups\<id>\<timestamp>\data\`, strictly exclude heavy package folders (`node_modules`, `venvs`, `extensions`, caches), record lightweight `packages-manifest.json` for clean native package reinstallation, and automatically remap embedded absolute paths (`\`, `\\`, `/`) on restore.
 - **Node.js Optional Native Build Tools (`--with-optional-tools`):** Mirrors the official Node.js installer's optional build tools step by installing companion `python`, `cmake`, `ninja`, and `mingw` and wiring `python=<python.exe>` into `npmrc` for `node-gyp`.
 - New `--verify-pkg <id>` CLI option (alongside `--verify-zip <id>`), `--mode <standard|portable>`, `--standard`, `--portable`, and live TUI `M` mode toggle with `STD+PORT` / `STD-ONLY` / `PORTABLE` capability badges.
 
 ### Changed
-- Rebranded the application, CLI launcher, and test suite from **Portable Toolchain Manager** (`PortableToolchainManager.bat`, `tests\PortableToolchainManager.Tests.ps1`) to **Toolchain Manager** (`ToolchainManager.bat`, `tests\ToolchainManager.Tests.ps1`) to reflect official silent custom-directory installation as the primary experience with optional Portable mode.
+- Rebranded the application, repository (`HELIX-Origin-Dev/toolchain-manager`), documentation portal (`https://toolchain-manager.helix-origin.club/`), CLI launcher (`ToolchainManager.bat`), and modular test suite (`tests\RunTests.bat` / `tests\Run-Tests.ps1`) from **Portable Toolchain Manager** to **Toolchain Manager** to reflect official silent custom-directory installation as the primary experience with optional Portable mode.
 - Aligned `src\utility\filesystem.ps1`, `src\core\config.ps1`, `config\manager.ini`, and `src\core\resolvers.ps1` to treat verified official silent `.exe` and `.msi` installers as first-class Standard-mode assets while continuing to block unsupported `.7z.exe` SFX stubs and non-silent installers.
 
+### Fixed
+- Prevented `src\core\config-apply.ps1` and `src\core\migration.ps1` from creating `<InstallDir>\data\` during Standard-mode installs, preserving native host configuration paths (`%APPDATA%\Code\User\settings.json`, etc.).
+- Deduplicated Windows ARP entries ahead of folder scans in `src\core\discovery.ps1` so Standard custom-directory installs always invoke their official vendor uninstaller cleanly.
+- Recognized `StandardCheckExe` across `src\core\lifecycle.ps1`, `src\core\discovery.ps1`, `src\utility\registry.ps1`, and `src\core\migration.ps1` for toolchains with distinct Standard-mode binary paths (`rust`, `fzf`, `starship`).
+- Added `-IncludePrerelease` support for `llama.cpp` and `whisper.cpp` rolling GitHub releases and enforced `https://` URLs in `Resolve-MariaDbRelease`.
+- Standardized `ToolchainManager.bat` and `tests\RunTests.bat` to pure ASCII with Windows CRLF line endings so `cmd.exe` never misparses UTF-8 punctuation or LF batches.
+
+### Security
+- Enforced strict asset-type and magic-byte verification across both modes: PE (`MZ`) / MSI OLE header checks for verified Standard silent installers, PKZIP magic-byte checks and Zip Slip directory-boundary validation for Portable `.zip` archives, and continued rejection of `.7z.exe` SFX stubs and non-silent installers.
+- Scoped managed HKCU registry writes strictly to Portable mode with exact directory-boundary checks on cleanup, plus post-install and post-uninstall verification.
+
 ### Breaking changes
-- Replaced `PortableToolchainManager.bat` with `ToolchainManager.bat`. Update scripts or shortcuts invoking the launcher accordingly.
+- Replaced `PortableToolchainManager.bat` with `ToolchainManager.bat` and replaced `tests\PortableToolchainManager.Tests.ps1` with `tests\RunTests.bat` / `tests\Run-Tests.ps1`. Update scripts, shortcuts, or automation invoking the launcher or test runner accordingly.
+- Repository and documentation site moved from `HELIX-Origin-Dev/portable-toolchain-manager` (`https://portable-toolchain-manager.helix-origin.club/`) to `HELIX-Origin-Dev/toolchain-manager` (`https://toolchain-manager.helix-origin.club/`).
 
 ## [0.2.0] - 2026-12-02
 
@@ -57,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verified downloaded archives against official SHA-256 / SHA-512 upstream checksums and enforced Zip Slip directory-boundary checks during extraction.
 - Enforced exact directory-boundary matching on HKCU registry, User `PATH`, and User environment cleanup.
 
-[Unreleased]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/releases/tag/v0.1.0
