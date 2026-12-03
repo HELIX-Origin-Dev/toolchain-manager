@@ -24,15 +24,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify PowerShell 7 syntax & #Requires directives
         run: |
           $ErrorActionPreference = "Stop"
 
           $AllPs1 = Get-ChildItem -Path ".\src" -Filter "*.ps1" -Recurse -File | Sort-Object FullName
-          if ($AllPs1.Count -lt 15) {
-            throw "Expected at least 15 .ps1 scripts under src\, found $($AllPs1.Count)."
+          if ($AllPs1.Count -eq 0) {
+            throw "No PowerShell scripts found under src\."
+          }
+          foreach ($ReqRel in @("src\menu.ps1", "src\core\catalog.ps1", "src\core\lifecycle.ps1")) {
+            if (-not (Test-Path -LiteralPath $ReqRel -PathType Leaf)) {
+              throw "Required core PowerShell script missing: $ReqRel"
+            }
+          }
+          $ToolchainPacks = @(Get-ChildItem -Path ".\src\toolchains" -Filter "*.ps1" -File -ErrorAction SilentlyContinue)
+          if ($ToolchainPacks.Count -eq 0) {
+            throw "Expected at least one category module under src\toolchains\."
           }
 
           foreach ($File in $AllPs1) {

@@ -38,6 +38,27 @@ function Split-ListItems {
     return ,$Items
 }
 
+function Remove-PtmIniInlineComment {
+    param([string]$Value)
+
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+
+    $InSingle = $false
+    $InDouble = $false
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $Ch = $Value[$i]
+        if ($Ch -eq "'" -and -not $InDouble) { $InSingle = -not $InSingle; continue }
+        if ($Ch -eq '"' -and -not $InSingle) { $InDouble = -not $InDouble; continue }
+        if ($Ch -eq '#' -and -not $InSingle -and -not $InDouble) {
+            # Only treat '#' as a comment marker at line start or after whitespace.
+            if ($i -eq 0 -or [char]::IsWhiteSpace($Value[$i - 1])) {
+                return $Value.Substring(0, $i).TrimEnd()
+            }
+        }
+    }
+    return $Value
+}
+
 function Get-DefaultScriptRoot {
     return (Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent)
 }
@@ -108,7 +129,7 @@ function Import-StructuredIniFile {
         $EqIdx = $Trim.IndexOf("=")
         if ($EqIdx -le 0) { return }
         $K = $Trim.Substring(0, $EqIdx).Trim()
-        $V = $Trim.Substring($EqIdx + 1).Trim()
+        $V = Remove-PtmIniInlineComment -Value $Trim.Substring($EqIdx + 1).Trim()
         # Strip matching surrounding double quotes unless value is JSON-structured
         if ($V.Length -ge 2 -and $V.StartsWith('"') -and $V.EndsWith('"')) {
             $V = $V.Substring(1, $V.Length - 2)
@@ -214,7 +235,8 @@ function Get-ManagerConfig {
         $EqIdx = $Trim.IndexOf("=")
         if ($EqIdx -le 0) { return }
         $K = $Trim.Substring(0, $EqIdx).Trim()
-        $V = $Trim.Substring($EqIdx + 1).Trim().Trim('"')
+        $V = Remove-PtmIniInlineComment -Value $Trim.Substring($EqIdx + 1).Trim()
+        $V = $V.Trim().Trim('"')
 
         $Protected = @("ScriptRoot", "ConfigDir", "ToolchainsCfgDir", "ProfilesDir", "IniPath", "IniFound")
         if ($Cfg.ContainsKey($K) -and $K -notin $Protected) {

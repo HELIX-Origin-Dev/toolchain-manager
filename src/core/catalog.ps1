@@ -12,10 +12,13 @@ if (-not (Get-Command -Name Resolve-GitHubZipRelease -ErrorAction SilentlyContin
 function Get-PtmCatalog {
     [CmdletBinding()]
     param(
-        [string]$ToolchainsDir = (Join-Path $SrcRoot 'toolchains')
+        [string]$ToolchainsDir = (Join-Path $SrcRoot 'toolchains'),
+        [switch]$Strict
     )
 
-    $categories = [System.Collections.Generic.List[hashtable]]::new()
+    $categories    = [System.Collections.Generic.List[hashtable]]::new()
+    $seenCategory  = @{}
+    $seenToolchain = @{}
 
     foreach ($ScanDir in @($ToolchainsDir, (Join-Path $ToolchainsDir 'custom'))) {
         if (-not (Test-Path -LiteralPath $ScanDir -PathType Container)) { continue }
@@ -27,26 +30,67 @@ function Get-PtmCatalog {
         foreach ($file in $files) {
             try {
                 $cat = & $file.FullName
-                if ($cat -is [hashtable] -and $cat.ContainsKey('CategoryId') -and $cat.ContainsKey('Name') -and $cat.ContainsKey('Toolchains')) {
-                    if (-not $cat.ContainsKey('MenuKey') -or [string]::IsNullOrWhiteSpace([string]$cat.MenuKey)) {
-                        $cat.MenuKey = [string]($categories.Count + 1)
-                    }
-                    if (-not $cat.ContainsKey('Optional')) {
-                        $cat.Optional = ($ScanDir -like '*\custom')
-                    }
-                    for ($i = 0; $i -lt $cat.Toolchains.Count; $i++) {
-                        $tc = $cat.Toolchains[$i]
-                        $tc.CategoryId   = $cat.CategoryId
-                        $tc.CategoryName = $cat.Name
-                        if (-not $tc.ContainsKey('MenuKey') -or [string]::IsNullOrWhiteSpace([string]$tc.MenuKey)) {
-                            $tc.MenuKey = [string]($i + 1)
-                        }
-                    }
-                    $categories.Add($cat)
-                }
             } catch {
+                if ($Strict) { throw "Failed to load toolchain module '$($file.Name)': $($_.Exception.Message)" }
                 Write-Warning "Skipped invalid toolchain module '$($file.Name)': $($_.Exception.Message)"
+                continue
             }
+
+            $validShape = ($cat -is [hashtable] -and $cat.ContainsKey('CategoryId') -and $cat.ContainsKey('Name') -and $cat.ContainsKey('Toolchains'))
+            if (-not $validShape) {
+                if ($Strict) { throw "Invalid toolchain module '$($file.Name)': expected a hashtable with CategoryId, Name, and Toolchains." }
+                Write-Warning "Skipped invalid toolchain module '$($file.Name)': missing required CategoryId/Name/Toolchains."
+                continue
+            }
+
+            $categoryId = [string]$cat.CategoryId
+            if ([string]::IsNullOrWhiteSpace($categoryId)) {
+                if ($Strict) { throw "Invalid toolchain module '$($file.Name)': CategoryId must not be empty." }
+                Write-Warning "Skipped invalid toolchain module '$($file.Name)': CategoryId must not be empty."
+                continue
+            }
+
+            # Deterministic duplicate policy: built-ins load first, then custom\; IDs are
+            # never silently merged or overridden. Reusing a built-in CategoryId or
+            # toolchain Id (including from a custom pack) is a hard error.
+            if ($seenCategory.ContainsKey($categoryId)) {
+                throw "Duplicate category id '$categoryId' in '$($file.Name)' (already declared by '$($seenCategory[$categoryId])')."
+            }
+            $seenCategory[$categoryId] = $file.Name
+
+            $toolchains = @($cat.Toolchains)
+            if (@($toolchains | Where-Object { -not ($_ -is [hashtable]) }).Count -gt 0) {
+                if ($Strict) { throw "Invalid toolchain module '$($file.Name)': every entry in Toolchains must be a hashtable." }
+                Write-Warning "Skipped invalid toolchain module '$($file.Name)': every entry in Toolchains must be a hashtable."
+                continue
+            }
+
+            if (-not $cat.ContainsKey('MenuKey') -or [string]::IsNullOrWhiteSpace([string]$cat.MenuKey)) {
+                $cat.MenuKey = [string]($categories.Count + 1)
+            }
+            if (-not $cat.ContainsKey('Optional')) {
+                $cat.Optional = ($ScanDir -like '*\custom')
+            }
+
+            for ($i = 0; $i -lt $toolchains.Count; $i++) {
+                $tc = $toolchains[$i]
+                $toolchainId = [string]$tc['Id']
+                if ([string]::IsNullOrWhiteSpace($toolchainId)) {
+                    if ($Strict) { throw "Invalid toolchain #$($i + 1) in category '$categoryId' ('$($file.Name)'): Id must not be empty." }
+                    Write-Warning "Invalid toolchain #$($i + 1) in category '$categoryId' ('$($file.Name)'): Id must not be empty."
+                } elseif ($seenToolchain.ContainsKey($toolchainId)) {
+                    throw "Duplicate toolchain id '$toolchainId' in '$($file.Name)' (already declared by '$($seenToolchain[$toolchainId])')."
+                } else {
+                    $seenToolchain[$toolchainId] = $file.Name
+                }
+
+                $tc.CategoryId   = $cat.CategoryId
+                $tc.CategoryName = $cat.Name
+                if (-not $tc.ContainsKey('MenuKey') -or [string]::IsNullOrWhiteSpace([string]$tc.MenuKey)) {
+                    $tc.MenuKey = [string]($i + 1)
+                }
+            }
+            $categories.Add($cat)
         }
     }
 

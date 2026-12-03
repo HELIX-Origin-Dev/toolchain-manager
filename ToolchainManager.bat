@@ -27,16 +27,22 @@ REM Ensure UTF-8 codepage and clean terminal tab title
 chcp 65001 >nul 2>&1
 title Toolchain Manager
 
-where pwsh >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] PowerShell 7 ^(pwsh.exe^) was not found in PATH.
+set "PWSH_EXE=%ProgramFiles%\PowerShell\7\pwsh.exe"
+if not exist "%PWSH_EXE%" set "PWSH_EXE="
+if not defined PWSH_EXE (
+    for /f "delims=" %%I in ('where pwsh 2^>nul') do (
+        if not defined PWSH_EXE if exist "%%I" set "PWSH_EXE=%%I"
+    )
+)
+if not defined PWSH_EXE (
+    echo [ERROR] PowerShell 7 ^(pwsh.exe^) was not found.
     echo Toolchain Manager requires PowerShell 7.0+ ^(Windows PowerShell 5.1 is not supported^).
     echo Install PowerShell 7 via: winget install Microsoft.PowerShell
     if "%~1"=="" pause
     exit /b 1
 )
 
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%BASE_DIR%\src\menu.ps1" -BaseDir "%BASE_DIR%" %*
+"%PWSH_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%BASE_DIR%\src\menu.ps1" -BaseDir "%BASE_DIR%" %*
 set "EXIT_CODE=%errorlevel%"
 if "%~1"=="" if not "%EXIT_CODE%"=="0" (
     echo.

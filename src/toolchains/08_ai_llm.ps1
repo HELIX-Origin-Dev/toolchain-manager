@@ -31,6 +31,8 @@ return @{
             }
             ResolveInstaller  = {
                 param([string]$Version, [string]$Arch)
+                # Upstream ollama/ollama/app/ollama.iss builds one universal x64+arm64 Windows setup EXE
+                # (`ArchitecturesAllowed=x64compatible arm64`); Portable mode uses separate amd64/arm64 ZIPs.
                 Resolve-GitHubInstallerRelease -Repo 'ollama/ollama' -Version $Version -Arch $Arch `
                     -SilentArgs '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{install_dir}"' `
                     -RequiresAdmin $false -AssetPatterns @{

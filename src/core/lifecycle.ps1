@@ -13,6 +13,49 @@ if (-not (Get-Command -Name Find-AllToolchainInstallations -ErrorAction Silently
 if (-not (Get-Command -Name Backup-ToolchainConfiguration -ErrorAction SilentlyContinue))      { . "$PSScriptRoot\migration.ps1" }
 if (-not (Get-Command -Name Get-PtmCatalog -ErrorAction SilentlyContinue))         { . "$PSScriptRoot\catalog.ps1" }
 
+function Assert-ManagedToolchainDestructiveTarget {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][string]$InstallDir,
+        [hashtable]$Config = $null
+    )
+
+    $Full = Resolve-PtmSafeDirectoryPath -Directory $InstallDir -AllowProgramFilesChildren
+    $IsManaged = $false
+
+    # A valid metadata marker identifies an install recorded by Toolchain Manager.
+    $MetaPath = Join-Path $Full 'toolchain-portable.json'
+    if (Test-Path -LiteralPath $MetaPath -PathType Leaf) {
+        try {
+            $Meta = Get-Content -LiteralPath $MetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($Meta.id -and ([string]$Meta.id) -ieq [string]$Toolchain.Id) {
+                $IsManaged = $true
+            }
+        } catch {
+            Write-Log "Ignoring invalid managed-install metadata at '$MetaPath'." "WARN"
+        }
+    }
+
+    # Legacy installs without metadata are allowed only at the canonical configured
+    # toolchain path, never at an arbitrary user-supplied directory.
+    if (-not $IsManaged) {
+        if (-not $Config) { $Config = Get-ManagerConfig }
+        $Base = if (-not [string]::IsNullOrWhiteSpace([string]$Config.BaseInstallDir)) { [string]$Config.BaseInstallDir } else { Get-FallbackBaseInstallDir }
+        try {
+            $Canonical = Resolve-PtmSafeDirectoryPath -Directory (Join-Path $Base $Toolchain.FolderName) -AllowProgramFilesChildren
+            if ($Full.Equals($Canonical, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $IsManaged = $true
+            }
+        } catch {}
+    }
+
+    if (-not $IsManaged) {
+        throw "Refusing to delete or clear '$Full': it is not a recorded managed install for '$($Toolchain.Id)' and is not the canonical <BaseInstallDir>\\<$($Toolchain.FolderName)> path."
+    }
+
+    return $Full
+}
+
 function Get-ToolchainInstallDir {
     param(
         [Parameter(Mandatory = $true)]
@@ -24,7 +67,7 @@ function Get-ToolchainInstallDir {
     )
 
     if (-not [string]::IsNullOrWhiteSpace($OverrideDir)) {
-        return $OverrideDir.Trim().Trim('"').TrimEnd('\')
+        return (Resolve-PtmSafeDirectoryPath -Directory $OverrideDir -AllowProgramFilesChildren)
     }
 
     # Check per-toolchain config\toolchains\<id>.ini InstallDir override first
@@ -33,7 +76,7 @@ function Get-ToolchainInstallDir {
     if (Test-Path -LiteralPath $TcCfgPath -PathType Leaf) {
         $Parsed = Import-StructuredIniFile -Path $TcCfgPath
         if (-not [string]::IsNullOrWhiteSpace($Parsed.Toolchain.InstallDir)) {
-            return $Parsed.Toolchain.InstallDir.Trim().Trim('"').TrimEnd('\')
+            return (Resolve-PtmSafeDirectoryPath -Directory $Parsed.Toolchain.InstallDir -AllowProgramFilesChildren)
         }
     }
 
@@ -54,19 +97,19 @@ function Get-ToolchainInstallDir {
                     $Depth = ($RelDir -split '[\\/]').Count
                     for ($d = 0; $d -lt $Depth; $d++) { $Candidate = Split-Path -Path $Candidate -Parent }
                 }
-                $IsSystemDir = ($Candidate -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)')
+                $IsSystemDir = Test-IsSystemProtectedDirectory -Directory $Candidate -AllowProgramFilesChildren
                 if ($Candidate -and -not $IsSystemDir -and (Test-Path -LiteralPath (Join-Path $Candidate $RelExe) -PathType Leaf) -and (
                     (Test-Path -LiteralPath (Join-Path $Candidate "toolchain-portable.json") -PathType Leaf) -or
                     (Test-Path -LiteralPath (Join-Path $Candidate "data") -PathType Container)
                 )) {
-                    return $Candidate
+                    return (Resolve-PtmSafeDirectoryPath -Directory $Candidate -AllowProgramFilesChildren)
                 }
             }
         }
     }
 
     $Base = if ($Config -and -not [string]::IsNullOrWhiteSpace($Config.BaseInstallDir)) { $Config.BaseInstallDir } else { Get-FallbackBaseInstallDir }
-    return (Join-Path $Base.TrimEnd('\') $Toolchain.FolderName)
+    return (Resolve-PtmSafeDirectoryPath -Directory (Join-Path $Base.TrimEnd('\') $Toolchain.FolderName) -AllowProgramFilesChildren)
 }
 
 function Get-ToolchainSupportedModes {
@@ -434,6 +477,35 @@ function Install-ToolchainOptionalTools {
     return $Processed.ToArray()
 }
 
+$script:PtmPostgresSecretEnvVar = 'PTM_POSTGRES_SUPERUSER_PASSWORD'
+
+function ConvertTo-PtmRedactedSilentArgs {
+    param([string]$SilentArgs = "")
+
+    if ([string]::IsNullOrWhiteSpace($SilentArgs)) { return "" }
+    $Redacted = $SilentArgs -replace '\{pg_super_password\}', "<REDACTED:$($script:PtmPostgresSecretEnvVar)>"
+    $Redacted = $Redacted -replace '(--superpassword\s+)(?:"[^"]*"|\S+)', "`$1<REDACTED:$($script:PtmPostgresSecretEnvVar)>"
+    return $Redacted
+}
+
+function Expand-PtmInstallSecretArgs {
+    param([string]$SilentArgs = "")
+
+    if ([string]::IsNullOrWhiteSpace($SilentArgs) -or $SilentArgs -notmatch '\{pg_super_password\}') {
+        return $SilentArgs
+    }
+
+    $SecretVal = [Environment]::GetEnvironmentVariable($script:PtmPostgresSecretEnvVar, 'Process')
+    if ([string]::IsNullOrWhiteSpace($SecretVal)) {
+        throw "PostgreSQL unattended Standard installation requires process environment variable '$($script:PtmPostgresSecretEnvVar)' to be set to a non-empty superuser password before launching."
+    }
+    if ($SecretVal -match '[\r\n"]') {
+        throw "Environment variable '$($script:PtmPostgresSecretEnvVar)' cannot contain CR, LF, or double-quote characters."
+    }
+
+    return ($SilentArgs.Replace('{pg_super_password}', $SecretVal))
+}
+
 function Install-PortableToolchain {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Toolchain,
@@ -449,8 +521,7 @@ function Install-PortableToolchain {
         [switch]$RestoreConfig,
         [switch]$ReinstallPackages,
         [switch]$WithOptionalTools,
-        [switch]$DryRun,
-        [switch]$Force
+        [switch]$DryRun
     )
 
     if (-not $Config) { $Config = Get-ManagerConfig }
@@ -497,7 +568,7 @@ function Install-PortableToolchain {
             $UacNote = if ($RequiresAdmin -and -not (Test-IsCurrentProcessElevated)) { " [requests UAC elevation]" } else { "" }
             Write-Host "    Mode         : Standard — Official Silent $InstallerKind Installer$UacNote" -ForegroundColor DarkGray
             Write-Host "    Installer    : $($Release.AssetName)" -ForegroundColor DarkGray
-            $PreviewArgs = (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $Release.AssetName
+            $PreviewArgs = ConvertTo-PtmRedactedSilentArgs -SilentArgs ((Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $Release.AssetName)
             Write-Host "    Silent Args  : $PreviewArgs" -ForegroundColor DarkGray
             if ($Release.ContainsKey('SupportsWorkloads') -and $Release.SupportsWorkloads) {
                 $WLabel = if ($VsWorkloadList.Count -gt 0) { $VsWorkloadList -join ', ' } else { '<core IDE/tools only — pass --preset or edit [Workloads] in config>' }
@@ -506,13 +577,21 @@ function Install-PortableToolchain {
         } elseif ($IsPortInstaller) {
             Write-Host "    Mode         : Portable — Official Silent Portable-Mode Installer" -ForegroundColor DarkGray
             Write-Host "    Installer    : $($Release.AssetName)" -ForegroundColor DarkGray
-            Write-Host "    Silent Args  : $(Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir)" -ForegroundColor DarkGray
+            Write-Host "    Silent Args  : $(ConvertTo-PtmRedactedSilentArgs -SilentArgs (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir))" -ForegroundColor DarkGray
         } else {
             Write-Host "    Mode         : Portable — Official .zip Archive" -ForegroundColor DarkGray
             Write-Host "    Portable ZIP : $($Release.AssetName)" -ForegroundColor DarkGray
         }
         Write-Host "    Download URL : $($Release.DownloadUrl)" -ForegroundColor DarkGray
-        Write-Host "    Checksum     : $(if ($Release.ExpectedHash) { $Release.ExpectedHash } else { '<upstream unsigned>' })" -ForegroundColor DarkGray
+        $AlgLabel = if ($Release.ContainsKey('ExpectedHashAlgorithm') -and $Release.ExpectedHashAlgorithm) { " ($($Release.ExpectedHashAlgorithm))" } else { "" }
+        $HashDisplay = if ($Release.ExpectedHash) {
+            "$($Release.ExpectedHash)$AlgLabel"
+        } elseif ($SkipVerify -or ((Resolve-ConfigBool -Value $Config.VerifyChecksum) -eq $false)) {
+            "<not published — skipped by explicit configuration>"
+        } else {
+            "<not published — will fail closed unless --skip-verify is passed>"
+        }
+        Write-Host "    Checksum     : $HashDisplay" -ForegroundColor DarkGray
         $DirNote = if ($EffMode -eq "portable") { "(self-contained; preserves data\ on update)" } else { "(custom user target directory)" }
         Write-Host "    Install Dir  : $InstallDir $DirNote" -ForegroundColor DarkGray
         Write-Host "    PATH Dirs    : $(($ActiveBins | ForEach-Object { if ($_ -eq '.') { $InstallDir } else { Join-Path $InstallDir $_ } }) -join '; ')" -ForegroundColor DarkGray
@@ -546,15 +625,18 @@ function Install-PortableToolchain {
             -AllowSilentInstaller:$IsStdInstaller -AllowSilentPortableInstaller:$IsPortInstaller
 
         $DoVerify = $IsPortInstaller -or ((-not $SkipVerify) -and ((Resolve-ConfigBool -Value $Config.VerifyChecksum) -ne $false))
+        $HashAlg  = if ($Release.ContainsKey('ExpectedHashAlgorithm') -and $Release.ExpectedHashAlgorithm) { [string]$Release.ExpectedHashAlgorithm } else { "" }
         if ($DoVerify -and -not [string]::IsNullOrWhiteSpace($Release.ExpectedHash)) {
-            if (-not (Test-FileChecksum -FilePath $TempFile -ExpectedHash $Release.ExpectedHash)) {
+            if (-not (Test-FileChecksum -FilePath $TempFile -ExpectedHash $Release.ExpectedHash -Algorithm $HashAlg)) {
                 throw "Checksum verification failed for '$($Release.AssetName)'. Aborting."
             }
         } elseif ($IsPortInstaller) {
             throw "Silent portable-mode installer '$($Release.AssetName)' requires a valid upstream checksum."
         } elseif ($DoVerify) {
+            throw "Checksum verification is required for '$($Toolchain.Id)' ($($Release.AssetName)), but upstream did not publish a supported checksum. Aborting for safety. Re-run with --skip-verify (or set VerifyChecksum = false in config\manager.ini) only if you explicitly trust this download."
+        } else {
             $HeaderKind = if ($IsAnyInstaller) { "Windows PE/MSI header" } else { "PKZIP structure" }
-            Write-Log "Upstream release for '$($Toolchain.Id)' did not publish a checksum; verified $HeaderKind." "WARN"
+            Write-Log "Checksum verification skipped for '$($Toolchain.Id)' ($($Release.AssetName)) via explicit opt-out; verified $HeaderKind." "WARN"
         }
 
         if ($IsStdInstaller) {
@@ -569,11 +651,13 @@ function Install-PortableToolchain {
                 }
             }
             try {
-                $ExpandedArgs = (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $TempFile
+                $TokenArgs    = (Expand-PtmTokens -Value $RawSilentArgs -InstallDir $InstallDir) -replace '\{installer\}', $TempFile
+                $ExpandedArgs = Expand-PtmInstallSecretArgs -SilentArgs $TokenArgs
+                $LoggedArgs   = ConvertTo-PtmRedactedSilentArgs -SilentArgs $TokenArgs
                 $LaunchExe    = if ($InstallerKind -eq "MSI") { "msiexec.exe" } else { $TempFile }
                 $NeedUac      = $RequiresAdmin -and (-not (Test-IsCurrentProcessElevated))
 
-                Write-Log "Running official silent $InstallerKind installer: '$LaunchExe' $ExpandedArgs" "INFO"
+                Write-Log "Running official silent $InstallerKind installer: '$LaunchExe' $LoggedArgs" "INFO"
                 $StartParams = @{
                     FilePath     = $LaunchExe
                     ArgumentList = $ExpandedArgs
@@ -622,9 +706,10 @@ function Install-PortableToolchain {
             }
         } else {
             if ($Existing) {
+                $InstallDir = Assert-ManagedToolchainDestructiveTarget -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config
                 $null = Stop-ProcessesInDir -InstallDir $InstallDir
                 $Preserve = if ($Toolchain.ContainsKey('PreserveNames') -and $Toolchain.PreserveNames) { $Toolchain.PreserveNames } else { @("data", "toolchain-portable.json") }
-                $null = Clear-ToolchainRuntimePayload -InstallDir $InstallDir -PreserveNames $Preserve
+                $null = Clear-ToolchainRuntimePayload -InstallDir $InstallDir -PreserveNames $Preserve -AllowProgramFilesChildren
             }
 
             $StripTop = if ($Toolchain.ContainsKey('StripSingleTopDir')) { [bool]$Toolchain.StripSingleTopDir } else { $true }
@@ -865,6 +950,11 @@ function Uninstall-PortableToolchain {
         return $true
     }
 
+    if (-not $RegistryOnly) {
+        $InstallDir = Assert-ManagedToolchainDestructiveTarget -Toolchain $Toolchain -InstallDir $InstallDir -Config $Config
+        Write-Log "Destructive uninstall target verified: '$InstallDir'." "WARN"
+    }
+
     $null = Remove-ToolchainRegistryForDir -ToolchainId $Toolchain.Id -InstallDir $InstallDir
     $null = Remove-UserPathEntry -TargetDir $InstallDir
 
@@ -874,7 +964,7 @@ function Uninstall-PortableToolchain {
 
     if (-not $RegistryOnly) {
         $null = Stop-ProcessesInDir -InstallDir $InstallDir
-        $null = Remove-FolderWithProgress -FolderPath $InstallDir
+        $null = Remove-FolderWithProgress -FolderPath $InstallDir -AllowProgramFilesChildren
     }
 
     $Verify = Test-ToolchainUninstallVerification -Toolchain $Toolchain -InstallDir $InstallDir -RegistryOnly:$RegistryOnly
@@ -1020,23 +1110,44 @@ function Uninstall-AllToolchainInstallations {
         [switch]$SaveConfig,
         [switch]$PortableOnly,
         [switch]$RegistryOnly,
-        [switch]$DryRun
+        [switch]$DryRun,
+        [switch]$Force
     )
 
     if (-not $Config) { $Config = Get-ManagerConfig }
 
     if ($PortableOnly) {
+        $pDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
+        if (-not $DryRun -and -not $RegistryOnly -and -not $Force) {
+            Write-Host "  Destructive uninstall target: $pDir" -ForegroundColor Yellow
+            if (-not (Confirm-PtmAction -Prompt "Permanently uninstall $($Toolchain.Name) and delete this folder, including data\?")) {
+                Write-Log "Uninstall cancelled by user; no files were deleted." "INFO"
+                return $false
+            }
+        }
         if ($SaveConfig) {
-            $pDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
             $null = Backup-ToolchainConfiguration -Toolchain $Toolchain -Installation @{ Type = 'Portable'; InstallDir = $pDir } -Config $Config -DryRun:$DryRun
         }
-        return (Uninstall-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $TargetDir -RegistryOnly:$RegistryOnly -DryRun:$DryRun)
+        return (Uninstall-PortableToolchain -Toolchain $Toolchain -Config $Config -TargetDir $pDir -RegistryOnly:$RegistryOnly -DryRun:$DryRun)
     }
 
     $AllFound = @(Find-AllToolchainInstallations -Toolchain $Toolchain -Config $Config -TargetDir $TargetDir)
     if ($AllFound.Count -eq 0) {
         Write-Log "No existing installations (portable, system, Winget, Scoop, Chocolatey, or PATH) detected for $($Toolchain.Name)." "WARN"
         return $false
+    }
+
+    if (-not $DryRun -and -not $RegistryOnly -and -not $Force) {
+        Write-Host "  Found $($AllFound.Count) installation(s) of $($Toolchain.Name):" -ForegroundColor Yellow
+        foreach ($Inst in $AllFound) {
+            $InstLoc = if ([string]::IsNullOrWhiteSpace([string]$Inst.InstallDir)) { '<location not recorded>' } else { [string]$Inst.InstallDir }
+            Write-Host "    [$($Inst.Type)] $($Inst.DisplayName)" -ForegroundColor Yellow
+            Write-Host "      $InstLoc" -ForegroundColor DarkGray
+        }
+        if (-not (Confirm-PtmAction -Prompt "Uninstall all listed installations and permanently delete managed folders/data?")) {
+            Write-Log "Uninstall cancelled by user; no uninstallers were run and no files were deleted." "INFO"
+            return $false
+        }
     }
 
     $RemovedCount = 0

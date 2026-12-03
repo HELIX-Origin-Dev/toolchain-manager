@@ -71,6 +71,40 @@ editor.fontSize = 16
         }
     }
 
+    It 'strips unquoted inline comments from INI values while preserving quoted hashes' {
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-ini-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            New-Item -ItemType Directory -Path (Join-Path $work 'config'), (Join-Path $work 'profiles\vscode') -Force | Out-Null
+
+            @"
+BaseInstallDir = "D:\Tools\Toolchains"  # inline note
+DefaultInstallMode = portable  # inline note
+LogRetentionDays = 45  # inline note
+"@ | Set-Content -Path (Join-Path $work 'config\manager.ini') -Encoding UTF8
+
+            $cfg = Get-ManagerConfig -ScriptRoot $work
+            $cfg.BaseInstallDir     | Should -Be 'D:\Tools\Toolchains'
+            $cfg.DefaultInstallMode | Should -Be 'portable'
+            $cfg.LogRetentionDays   | Should -Be 45
+
+            @"
+[Profile]
+Name = "Privacy # 1"  # inline note
+[Settings]
+telemetry.telemetryLevel = "off # kept inside quotes"
+editor.fontSize = 14  # inline
+"@ | Set-Content -Path (Join-Path $work 'profiles\vscode\sample.ini') -Encoding UTF8
+
+            $parsed = Import-StructuredIniFile -Path (Join-Path $work 'profiles\vscode\sample.ini')
+            $parsed.Name | Should -Be 'Privacy # 1'
+            $parsed.Sections['Settings']['telemetry.telemetryLevel'] | Should -Be 'off # kept inside quotes'
+            $parsed.Sections['Settings']['editor.fontSize'] | Should -Be '14'
+        } finally {
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
     It 'never invents synthetic registry keys and enforces exact directory boundaries' {
         $regSrc = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'src\utility\registry.ps1') -Raw
         $regSrc | Should -Not -Match 'PortableToolchains'

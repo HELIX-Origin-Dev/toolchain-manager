@@ -11,18 +11,10 @@
 
 $SrcRoot = Split-Path -Path $PSScriptRoot -Parent
 if (-not (Get-Command -Name Write-Log -ErrorAction SilentlyContinue))               { . "$SrcRoot\event\logger.ps1" }
+if (-not (Get-Command -Name Test-IsSystemProtectedDirectory -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\filesystem.ps1" }
 if (-not (Get-Command -Name Get-NormalizedPathEntries -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\path.ps1" }
 if (-not (Get-Command -Name Find-ExeInOfficialAppPaths -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\registry.ps1" }
 if (-not (Get-Command -Name Get-ManagerConfig -ErrorAction SilentlyContinue))      { . "$PSScriptRoot\config.ps1" }
-
-function Test-IsSystemProtectedDirectory {
-    param([string]$Directory)
-
-    if ([string]::IsNullOrWhiteSpace($Directory)) { return $true }
-    $Clean = $Directory.Trim().Trim('"').TrimEnd('\')
-    if ($Clean -match '^[A-Za-z]:$') { return $true }
-    return ($Clean -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData|Users\\[^\\]+\\AppData\\Local\\Microsoft\\WindowsApps)(\\|$)')
-}
 
 function Test-IsCurrentProcessElevated {
     try {
@@ -299,7 +291,10 @@ function Find-AllToolchainInstallations {
     $PortableCandidates = [System.Collections.Generic.List[string]]::new()
     if (Get-Command -Name Get-ToolchainInstallDir -ErrorAction SilentlyContinue) {
         $PrimaryDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
-        if (-not [string]::IsNullOrWhiteSpace($PrimaryDir)) { $PortableCandidates.Add($PrimaryDir) }
+        if (-not [string]::IsNullOrWhiteSpace($PrimaryDir) -and
+            -not (Test-IsSystemProtectedDirectory -Directory $PrimaryDir -AllowProgramFilesChildren)) {
+            $PortableCandidates.Add($PrimaryDir)
+        }
     } elseif (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
         $PortableCandidates.Add($TargetDir.Trim().Trim('"').TrimEnd('\'))
     } else {
@@ -339,6 +334,7 @@ function Find-AllToolchainInstallations {
     foreach ($Cand in $PortableCandidates) {
         $Clean = $Cand.Trim().Trim('"').TrimEnd('\')
         if ([string]::IsNullOrWhiteSpace($Clean) -or $SeenDirs.Contains($Clean)) { continue }
+        if (Test-IsSystemProtectedDirectory -Directory $Clean -AllowProgramFilesChildren) { continue }
 
         $MatchedExe = $false
         foreach ($RelCand in $CheckCandidates) {

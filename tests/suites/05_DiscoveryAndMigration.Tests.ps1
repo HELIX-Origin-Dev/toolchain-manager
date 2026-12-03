@@ -40,8 +40,50 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
     It 'protects system directories from blind folder deletion' {
         Test-IsSystemProtectedDirectory -Directory 'C:\Windows\System32' | Should -BeTrue
         Test-IsSystemProtectedDirectory -Directory 'C:\Program Files\Git' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory 'C:\Program Files\Git' -AllowProgramFilesChildren | Should -BeFalse
+        Test-IsSystemProtectedDirectory -Directory 'C:\Program Files' -AllowProgramFilesChildren | Should -BeTrue
         Test-IsSystemProtectedDirectory -Directory 'C:\' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory '\\server\share\Git' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory $env:USERPROFILE | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory (Join-Path $env:USERPROFILE 'Documents') | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory (Join-Path $env:USERPROFILE 'Documents\Git') | Should -BeFalse
         Test-IsSystemProtectedDirectory -Directory 'D:\Tools\Git' | Should -BeFalse
+    }
+
+    It 'rejects unsafe install paths and requires a managed target even with -Force' {
+        { Resolve-PtmSafeDirectoryPath -Directory 'relative\Git' } | Should -Throw '*absolute*'
+        { Resolve-PtmSafeDirectoryPath -Directory 'C:\Tools\..\Git' } | Should -Throw '*parent-directory*'
+        { Resolve-PtmSafeDirectoryPath -Directory 'C:\' } | Should -Throw '*root*'
+        { Resolve-PtmSafeDirectoryPath -Directory $env:USERPROFILE } | Should -Throw '*protected*'
+
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-safe-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            $foreignDir = Join-Path $work 'Foreign'
+            New-Item -ItemType Directory -Path $foreignDir -Force | Out-Null
+            Set-Content -Path (Join-Path $foreignDir 'do-not-delete.txt') -Value 'user-data'
+
+            $tc = @{ Id = 'fake-tool'; Name = 'Fake Tool'; FolderName = 'FakeTool' }
+            $cfg = @{ BaseInstallDir = (Join-Path $work 'Managed'); ScriptRoot = $script:RepoRoot }
+
+            # Force suppresses confirmation only; the unmanaged target must still fail closed.
+            { Uninstall-AllToolchainInstallations -Toolchain $tc -Config $cfg -TargetDir $foreignDir -PortableOnly -Force } |
+                Should -Throw '*not a recorded managed install*'
+            Test-Path -LiteralPath (Join-Path $foreignDir 'do-not-delete.txt') -PathType Leaf | Should -BeTrue
+
+            # A valid managed marker permits a non-canonical directory.
+            @{ id = 'fake-tool'; installMode = 'portable' } | ConvertTo-Json |
+                Set-Content -Path (Join-Path $foreignDir 'toolchain-portable.json') -Encoding UTF8
+            (Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $foreignDir -Config $cfg) | Should -Be $foreignDir
+
+            # A canonical legacy install below Program Files is allowed without a marker,
+            # while Program Files itself remains protected (no filesystem write needed).
+            $pfCfg = @{ BaseInstallDir = 'C:\Program Files\Toolchains'; ScriptRoot = $script:RepoRoot }
+            $pfDir = 'C:\Program Files\Toolchains\FakeTool'
+            (Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $pfDir -Config $pfCfg) | Should -Be $pfDir
+        } finally {
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     It 'avoids double-listing Standard-mode custom-dir installs that already have an ARP entry and supports StandardCheckExe' {

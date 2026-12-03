@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hardened catalog loading in `src\core\catalog.ps1` (`-Strict` validation rejecting malformed packs plus duplicate category/toolchain ID detection) and extended architecture guards across `src\core\resolvers.ps1` so unsupported `arm64`/`x86` requests fail explicitly instead of silently falling back to `x64` assets.
+- Upgraded MSI/EXE/ZIP discovery and verification in `src\core\discovery.ps1` and `src\core\lifecycle.ps1` with strict target directory safety (`Resolve-PtmSafeDirectoryPath`, `Assert-ManagedToolchainDestructiveTarget`), opt-in `Program Files` child payload cleanup, and interactive confirmation on CLI `--uninstall` (`--force` bypasses only the confirmation prompt).
+- Pinned GitHub Actions workflow actions to full commit SHAs across `.github\workflows\` and replaced brittle fixed file-count / release-stage assertions with content-verified checks.
+
+### Fixed
+
+- Resolved explicit PowerShell 7 (`pwsh.exe`) executables in `ToolchainManager.bat` and `tests\RunTests.bat` (supporting `$env:PWSH_EXE`, `PATH`, and standard installation paths cleanly).
+- Stripped unquoted inline `#` comments in `config\manager.ini` and structured `.ini` parsers (`src\core\config.ps1`) while preserving quoted values.
+- Aligned `docs\CNAME` with `book.toml` (`toolchain-manager.helix-origin.club`), documented `--verify-zip` and `--skip-verify` in `README.txt` and `docs\user\cli-reference.md`, and honored `-Tag` filtering and stable live-suite detection in `tests\Run-Tests.ps1` / `tests\helpers\TestHarness.ps1`.
+
+### Security
+
+- Enforced fail-closed checksum verification in `src\core\lifecycle.ps1` when `VerifyChecksum = true` (default) and an upstream release omits a supported checksum, with explicit `--skip-verify` opt-out.
+- Added `SHA3-256` support (`Get-FileSha3_256`, `Test-FileChecksum -Algorithm`) alongside `SHA-256`/`SHA-512` and wired official upstream checksums for SQLite CLI tools (`SHA3-256` from CSV), PostgreSQL EDB EXE/ZIP sidecars (`SHA-256`), and MongoDB MSI sidecars (`SHA-256`).
+- Removed the hardcoded PostgreSQL installer password (`postgres`) in favor of `PTM_POSTGRES_SUPERUSER_PASSWORD` (expanded only at execution and redacted in logs and `--dry-run` previews).
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
