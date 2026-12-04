@@ -88,27 +88,58 @@ function Parse-ChecksumLines {
     return $Map
 }
 
+function Get-OptionalSidecarChecksum {
+    param(
+        [Parameter(Mandatory = $true)][string]$ChecksumUrl,
+        [string]$AssetName = ""
+    )
+
+    try {
+        $Raw = [string](Invoke-WebRequest -Uri $ChecksumUrl -Headers (Get-PtmHttpHeaders) -TimeoutSec 20 -ErrorAction Stop).Content
+        $Map = Parse-ChecksumLines -RawText $Raw
+        if (-not [string]::IsNullOrWhiteSpace($AssetName) -and $Map.ContainsKey($AssetName)) {
+            return $Map[$AssetName]
+        }
+        if ($Map.ContainsKey("__single__")) {
+            return $Map["__single__"]
+        }
+        if ($Map.Count -eq 1) {
+            foreach ($V in $Map.Values) { return [string]$V }
+        }
+    } catch {
+        Write-Log "Could not retrieve optional checksum sidecar '$ChecksumUrl': $_" "DEBUG"
+    }
+    return ""
+}
+
 function New-ZipReleaseResult {
     param(
         [Parameter(Mandatory = $true)][string]$Version,
         [Parameter(Mandatory = $true)][string]$AssetName,
         [Parameter(Mandatory = $true)][string]$DownloadUrl,
         [string]$ExpectedHash = "",
+        [string]$ExpectedHashAlgorithm = "",
         [string]$Arch = "x64",
         [string]$Date = "",
         [long]$SizeBytes = 0
     )
 
     Assert-PortableZipAsset -AssetName $AssetName -DownloadUrl $DownloadUrl
+    $CleanHash = $ExpectedHash.Trim().ToLowerInvariant()
+    $AlgName   = if (-not [string]::IsNullOrWhiteSpace($CleanHash)) {
+        Get-PtmChecksumAlgorithmName -ExpectedHash $CleanHash -Algorithm $ExpectedHashAlgorithm
+    } else { "" }
+
     return @{
-        Version      = $Version.TrimStart('v', 'V')
-        AssetName    = $AssetName
-        DownloadUrl  = $DownloadUrl
-        ExpectedHash = $ExpectedHash.Trim().ToLowerInvariant()
-        Arch         = $Arch
-        Date         = $Date
-        SizeBytes    = $SizeBytes
-        ArchiveType  = "zip"
+        Version               = $Version.TrimStart('v', 'V')
+        AssetName             = $AssetName
+        DownloadUrl           = $DownloadUrl
+        ExpectedHash          = $CleanHash
+        ExpectedHashAlgorithm = $AlgName
+        Arch                  = $Arch
+        Date                  = $Date
+        SizeBytes             = $SizeBytes
+        ArchiveType           = "zip"
     }
 }
 
@@ -119,6 +150,7 @@ function New-PortableInstallerReleaseResult {
         [Parameter(Mandatory = $true)][string]$DownloadUrl,
         [Parameter(Mandatory = $true)][string]$SilentPortableArgs,
         [Parameter(Mandatory = $true)][string]$ExpectedHash,
+        [string]$ExpectedHashAlgorithm = "",
         [string]$Arch = "x64",
         [hashtable]$InstallEnv = @{},
         [string]$Date = "",
@@ -126,17 +158,23 @@ function New-PortableInstallerReleaseResult {
     )
 
     Assert-SilentPortableInstallerAsset -AssetName $AssetName -SilentPortableArgs $SilentPortableArgs -DownloadUrl $DownloadUrl
+    $CleanHash = $ExpectedHash.Trim().ToLowerInvariant()
+    $AlgName   = if (-not [string]::IsNullOrWhiteSpace($CleanHash)) {
+        Get-PtmChecksumAlgorithmName -ExpectedHash $CleanHash -Algorithm $ExpectedHashAlgorithm
+    } else { "" }
+
     return @{
-        Version            = $Version.TrimStart('v', 'V')
-        AssetName          = $AssetName
-        DownloadUrl        = $DownloadUrl
-        ExpectedHash       = $ExpectedHash.Trim().ToLowerInvariant()
-        Arch               = $Arch
-        Date               = $Date
-        SizeBytes          = $SizeBytes
-        ArchiveType        = "portable-installer"
-        SilentPortableArgs = $SilentPortableArgs
-        InstallEnv         = $InstallEnv
+        Version               = $Version.TrimStart('v', 'V')
+        AssetName             = $AssetName
+        DownloadUrl           = $DownloadUrl
+        ExpectedHash          = $CleanHash
+        ExpectedHashAlgorithm = $AlgName
+        Arch                  = $Arch
+        Date                  = $Date
+        SizeBytes             = $SizeBytes
+        ArchiveType           = "portable-installer"
+        SilentPortableArgs    = $SilentPortableArgs
+        InstallEnv            = $InstallEnv
     }
 }
 
@@ -148,6 +186,7 @@ function New-SilentInstallerReleaseResult {
         [Parameter(Mandatory = $true)][string]$SilentArgs,
         [string]$InstallerKind = "",
         [string]$ExpectedHash = "",
+        [string]$ExpectedHashAlgorithm = "",
         [string]$Arch = "x64",
         [bool]$RequiresAdmin = $false,
         [hashtable]$InstallEnv = @{},
@@ -164,21 +203,26 @@ function New-SilentInstallerReleaseResult {
     } else {
         "EXE"
     }
+    $CleanHash = $ExpectedHash.Trim().ToLowerInvariant()
+    $AlgName   = if (-not [string]::IsNullOrWhiteSpace($CleanHash)) {
+        Get-PtmChecksumAlgorithmName -ExpectedHash $CleanHash -Algorithm $ExpectedHashAlgorithm
+    } else { "" }
 
     return @{
-        Version           = $Version.TrimStart('v', 'V')
-        AssetName         = $AssetName
-        DownloadUrl       = $DownloadUrl
-        ExpectedHash      = $ExpectedHash.Trim().ToLowerInvariant()
-        Arch              = $Arch
-        Date              = $Date
-        SizeBytes         = $SizeBytes
-        ArchiveType       = "standard-installer"
-        InstallerKind     = $Kind
-        SilentArgs        = $SilentArgs
-        RequiresAdmin     = $RequiresAdmin
-        InstallEnv        = $InstallEnv
-        SupportsWorkloads = $SupportsWorkloads
+        Version               = $Version.TrimStart('v', 'V')
+        AssetName             = $AssetName
+        DownloadUrl           = $DownloadUrl
+        ExpectedHash          = $CleanHash
+        ExpectedHashAlgorithm = $AlgName
+        Arch                  = $Arch
+        Date                  = $Date
+        SizeBytes             = $SizeBytes
+        ArchiveType           = "standard-installer"
+        InstallerKind         = $Kind
+        SilentArgs            = $SilentArgs
+        RequiresAdmin         = $RequiresAdmin
+        InstallEnv            = $InstallEnv
+        SupportsWorkloads     = $SupportsWorkloads
     }
 }
 
@@ -270,6 +314,21 @@ function Resolve-PythonInstallerRelease {
     $VerStr    = [string]$Match.'sort-version'
     $AssetName = "python-$VerStr-$ExeArch.exe"
     $Url       = "https://www.python.org/ftp/python/$VerStr/$AssetName"
+    $Hash      = ""
+    try {
+        $Spdx = Invoke-RestMethod -Uri "$Url.spdx.json" -Headers (Get-PtmHttpHeaders) -TimeoutSec 20 -ErrorAction Stop
+        if ($Spdx -and $Spdx.packages) {
+            foreach ($Pkg in @($Spdx.packages)) {
+                $LocMatch = ($Pkg.downloadLocation -ieq $Url) -or ($Pkg.name -ieq 'CPython')
+                if (-not $LocMatch -or -not $Pkg.checksums) { continue }
+                $ShaEntry = @($Pkg.checksums) | Where-Object { $_.algorithm -ieq 'SHA256' -and $_.checksumValue } | Select-Object -First 1
+                if ($ShaEntry) {
+                    $Hash = ([string]$ShaEntry.checksumValue).Trim().ToLowerInvariant()
+                    break
+                }
+            }
+        }
+    } catch {}
 
     return (New-SilentInstallerReleaseResult `
         -Version $VerStr `
@@ -277,7 +336,8 @@ function Resolve-PythonInstallerRelease {
         -DownloadUrl $Url `
         -SilentArgs '/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1 Include_test=0 TargetDir="{install_dir}"' `
         -InstallerKind "EXE" `
-        -ExpectedHash "" `
+        -ExpectedHash $Hash `
+        -ExpectedHashAlgorithm $(if ($Hash) { "SHA256" } else { "" }) `
         -Arch $NormArch `
         -RequiresAdmin $false)
 }
@@ -406,7 +466,14 @@ function Resolve-GitHubInstallerRelease {
     )
 
     $NormArch = Get-NormalizedArch -Arch $Arch
-    $Pattern  = if ($AssetPatterns.ContainsKey($NormArch)) { $AssetPatterns[$NormArch] } else { $AssetPatterns["x64"] }
+    $Pattern  = if ($AssetPatterns.ContainsKey($NormArch)) {
+        $AssetPatterns[$NormArch]
+    } elseif ($AssetPatterns.ContainsKey("any")) {
+        $AssetPatterns["any"]
+    } else {
+        $Avail = (@($AssetPatterns.Keys) | Sort-Object) -join ", "
+        throw "Architecture '$NormArch' is not supported for GitHub installer repo '$Repo' (supported: $Avail)."
+    }
     if ([string]::IsNullOrWhiteSpace($Pattern)) {
         throw "Architecture '$NormArch' is not configured for GitHub installer repo '$Repo'."
     }
@@ -553,7 +620,14 @@ function Resolve-GitHubZipRelease {
     )
 
     $NormArch = Get-NormalizedArch -Arch $Arch
-    $Pattern  = if ($AssetPatterns.ContainsKey($NormArch)) { $AssetPatterns[$NormArch] } else { $AssetPatterns["x64"] }
+    $Pattern  = if ($AssetPatterns.ContainsKey($NormArch)) {
+        $AssetPatterns[$NormArch]
+    } elseif ($AssetPatterns.ContainsKey("any")) {
+        $AssetPatterns["any"]
+    } else {
+        $Avail = (@($AssetPatterns.Keys) | Sort-Object) -join ", "
+        throw "Architecture '$NormArch' is not supported for GitHub repo '$Repo' (supported: $Avail)."
+    }
     if ([string]::IsNullOrWhiteSpace($Pattern)) {
         throw "Architecture '$NormArch' is not configured for GitHub repo '$Repo'."
     }
@@ -814,18 +888,23 @@ function Resolve-PhpZipRelease {
 function Resolve-FlutterZipRelease {
     param([string]$Version = "", [string]$Arch = "x64")
 
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official Flutter Windows SDK .zip is published for x64 only; architecture '$NormArch' is not supported by upstream."
+    }
+
     $Data = Invoke-RestMethod -Uri "https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json" -Headers (Get-PtmHttpHeaders) -TimeoutSec 30 -ErrorAction Stop
     $Rel  = if ([string]::IsNullOrWhiteSpace($Version) -or $Version -in @("latest", "stable")) {
         $Hash = $Data.current_release.stable
-        $Data.releases | Where-Object { $_.hash -eq $Hash } | Select-Object -First 1
+        $Data.releases | Where-Object { $_.hash -eq $Hash -and (-not $_.dart_sdk_arch -or $_.dart_sdk_arch -ieq "x64") } | Select-Object -First 1
     } elseif ($Version -ieq "beta") {
         $Hash = $Data.current_release.beta
-        $Data.releases | Where-Object { $_.hash -eq $Hash } | Select-Object -First 1
+        $Data.releases | Where-Object { $_.hash -eq $Hash -and (-not $_.dart_sdk_arch -or $_.dart_sdk_arch -ieq "x64") } | Select-Object -First 1
     } else {
-        $Data.releases | Where-Object { $_.version -eq $Version.Trim().TrimStart('v') } | Select-Object -First 1
+        $Data.releases | Where-Object { $_.version -eq $Version.Trim().TrimStart('v') -and (-not $_.dart_sdk_arch -or $_.dart_sdk_arch -ieq "x64") } | Select-Object -First 1
     }
 
-    if (-not $Rel) { throw "Could not find Flutter Windows .zip release for '$Version'." }
+    if (-not $Rel) { throw "Could not find Flutter Windows x64 .zip release for '$Version'." }
     $Url   = "$($Data.base_url.TrimEnd('/'))/$($Rel.archive.TrimStart('/'))"
     $Asset = Split-Path -Path $Rel.archive -Leaf
     return (New-ZipReleaseResult -Version ([string]$Rel.version) -AssetName $Asset -DownloadUrl $Url -ExpectedHash ([string]$Rel.sha256) -Arch "x64")
@@ -916,6 +995,11 @@ function Resolve-HelmZipRelease {
 function Resolve-FfmpegZipRelease {
     param([string]$Variant = "essentials", [string]$Arch = "x64")
 
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official gyan.dev FFmpeg builds are published for Windows x64 only; architecture '$NormArch' is not supported by upstream."
+    }
+
     $Ver   = ([string](Invoke-RestMethod -Uri "https://www.gyan.dev/ffmpeg/builds/release-version" -Headers (Get-PtmHttpHeaders) -TimeoutSec 20 -ErrorAction Stop)).Trim()
     $Kind  = if ($Variant -ieq "full") { "full" } else { "essentials" }
     $Asset = "ffmpeg-release-$Kind.zip"
@@ -936,6 +1020,11 @@ function Resolve-MariaDbRelease {
         [string]$Version = "",
         [string]$Arch = "x64"
     )
+
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official MariaDB Windows packages are published for x64 only; architecture '$NormArch' is not supported."
+    }
 
     $Headers = Get-PtmHttpHeaders
     $Index   = Invoke-RestMethod -Uri "https://downloads.mariadb.org/rest-api/mariadb/" -Headers $Headers -TimeoutSec 25 -ErrorAction Stop
@@ -983,6 +1072,11 @@ function Resolve-MongoDbRelease {
         [string]$Arch = "x64"
     )
 
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official MongoDB Community Windows packages are published for x64 only; architecture '$NormArch' is not supported."
+    }
+
     $Data = Invoke-RestMethod -Uri "https://downloads.mongodb.org/current.json" -Headers (Get-PtmHttpHeaders) -TimeoutSec 25 -ErrorAction Stop
     $Vers = ConvertTo-ApiArray $Data.versions
     $Rel  = if ([string]::IsNullOrWhiteSpace($Version) -or $Version -in @("latest", "stable")) {
@@ -999,13 +1093,15 @@ function Resolve-MongoDbRelease {
     if ($Kind -eq "msi") {
         $Url  = [string]$Dl.msi
         $Name = Split-Path -Path ([Uri]$Url).AbsolutePath -Leaf
+        $Hash = Get-OptionalSidecarChecksum -ChecksumUrl "$Url.sha256" -AssetName $Name
         return (New-SilentInstallerReleaseResult `
             -Version ([string]$Rel.version) `
             -AssetName $Name `
             -DownloadUrl $Url `
             -SilentArgs '/i "{installer}" /qn /norestart INSTALLLOCATION="{install_dir}\" SHOULD_INSTALL_COMPASS="0"' `
             -InstallerKind "MSI" `
-            -ExpectedHash "" `
+            -ExpectedHash $Hash `
+            -ExpectedHashAlgorithm $(if ($Hash) { "SHA256" } else { "" }) `
             -Arch "x64" `
             -RequiresAdmin $true)
     }
@@ -1023,6 +1119,11 @@ function Resolve-PostgreSqlRelease {
         [string]$Version = "",
         [string]$Arch = "x64"
     )
+
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official EDB PostgreSQL Windows packages are published for x64 only; architecture '$NormArch' is not supported."
+    }
 
     $Html = (Invoke-WebRequest -Uri "https://www.enterprisedb.com/download-postgresql-binaries" -Headers (Get-PtmHttpHeaders) -TimeoutSec 25 -ErrorAction Stop).Content
     $AllMatches = @([regex]::Matches($Html, 'postgresql-([0-9.]+-\d+)-windows-x64-binaries\.zip'))
@@ -1044,26 +1145,44 @@ function Resolve-PostgreSqlRelease {
     if ($Kind -eq "exe") {
         $Name = "postgresql-$ChosenVer-windows-x64.exe"
         $Url  = "https://get.enterprisedb.com/postgresql/$Name"
+        $Hash = Get-OptionalSidecarChecksum -ChecksumUrl "$Url.sha256" -AssetName $Name
         return (New-SilentInstallerReleaseResult `
             -Version $CleanVer `
             -AssetName $Name `
             -DownloadUrl $Url `
-            -SilentArgs '--mode unattended --unattendedmodeui none --prefix "{install_dir}" --datadir "{install_dir}\data" --superpassword postgres' `
+            -SilentArgs '--mode unattended --unattendedmodeui none --prefix "{install_dir}" --datadir "{install_dir}\data" --superpassword "{pg_super_password}"' `
             -InstallerKind "EXE" `
-            -ExpectedHash "" `
+            -ExpectedHash $Hash `
+            -ExpectedHashAlgorithm $(if ($Hash) { "SHA256" } else { "" }) `
             -Arch "x64" `
             -RequiresAdmin $true)
     }
 
     $Name = "postgresql-$ChosenVer-windows-x64-binaries.zip"
     $Url  = "https://get.enterprisedb.com/postgresql/$Name"
-    return (New-ZipReleaseResult -Version $CleanVer -AssetName $Name -DownloadUrl $Url -ExpectedHash "" -Arch "x64")
+    $Hash = Get-OptionalSidecarChecksum -ChecksumUrl "$Url.sha256" -AssetName $Name
+    return (New-ZipReleaseResult -Version $CleanVer -AssetName $Name -DownloadUrl $Url -ExpectedHash $Hash -ExpectedHashAlgorithm $(if ($Hash) { "SHA256" } else { "" }) -Arch "x64")
 }
 
 function Resolve-SqliteZipRelease {
     param([string]$Version = "", [string]$Arch = "x64")
 
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -ne "x64") {
+        throw "Official SQLite CLI tools .zip is published for Windows x64 only; architecture '$NormArch' is not supported."
+    }
+
     $Html = (Invoke-WebRequest -Uri "https://www.sqlite.org/download.html" -Headers (Get-PtmHttpHeaders) -TimeoutSec 25 -ErrorAction Stop).Content
+    $CsvMatch = [regex]::Match($Html, '(?m)^PRODUCT,([^,]+),(\d{4}/sqlite-tools-win-x64-\d+\.zip),(\d+),([0-9a-fA-F]{64})\r?$')
+    if ($CsvMatch.Success) {
+        $VerStr  = $CsvMatch.Groups[1].Value.Trim()
+        $RelPath = $CsvMatch.Groups[2].Value.Trim()
+        $Size    = [long]$CsvMatch.Groups[3].Value
+        $Sha3    = $CsvMatch.Groups[4].Value.Trim().ToLowerInvariant()
+        $Asset   = Split-Path -Path $RelPath -Leaf
+        return (New-ZipReleaseResult -Version $VerStr -AssetName $Asset -DownloadUrl "https://www.sqlite.org/$RelPath" -ExpectedHash $Sha3 -ExpectedHashAlgorithm "SHA3-256" -Arch "x64" -SizeBytes $Size)
+    }
+
     $M = [regex]::Match($Html, '(\d{4}/sqlite-tools-win-x64-(\d+)\.zip)')
     if (-not $M.Success) { throw "Could not discover official SQLite Windows x64 tools .zip from sqlite.org." }
 
@@ -1080,6 +1199,11 @@ function Resolve-SqliteZipRelease {
 function Resolve-AndroidCmdLineZipRelease {
     param([string]$Version = "", [string]$Arch = "x64")
 
+    $NormArch = Get-NormalizedArch -Arch $Arch
+    if ($NormArch -notin @("x64", "arm64")) {
+        throw "Official Android SDK Command-Line Tools .zip is not supported on architecture '$NormArch'."
+    }
+
     $Xml = (Invoke-WebRequest -Uri "https://dl.google.com/android/repository/repository2-3.xml" -Headers (Get-PtmHttpHeaders) -TimeoutSec 25 -ErrorAction Stop).Content
     $MatchesAll = @([regex]::Matches($Xml, 'commandlinetools-win-(\d+)_latest\.zip'))
     if ($MatchesAll.Count -eq 0) { throw "Could not discover Android SDK Command-Line Tools .zip from dl.google.com." }
@@ -1087,5 +1211,5 @@ function Resolve-AndroidCmdLineZipRelease {
     $Latest = $MatchesAll | Sort-Object { [long]$_.Groups[1].Value } -Descending | Select-Object -First 1
     $Asset  = $Latest.Value
     $Build  = $Latest.Groups[1].Value
-    return (New-ZipReleaseResult -Version $Build -AssetName $Asset -DownloadUrl "https://dl.google.com/android/repository/$Asset" -ExpectedHash "" -Arch "x64")
+    return (New-ZipReleaseResult -Version $Build -AssetName $Asset -DownloadUrl "https://dl.google.com/android/repository/$Asset" -ExpectedHash "" -Arch $NormArch)
 }

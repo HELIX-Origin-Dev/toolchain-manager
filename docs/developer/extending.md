@@ -1,6 +1,8 @@
 # Adding Custom Toolchains
 
 1. **Drop a `.ps1` pack into `src\toolchains\custom\`** (see `src\toolchains\custom\_example.disabled.ps1`). Any file not starting with `_` and not ending with `.disabled.ps1` is auto-discovered by `src\core\catalog.ps1`.
+
+> **Catalog ID rules:** Built-in packs load first, then `custom\`. `CategoryId` and every toolchain `Id` must be globally unique (case-insensitive). Reusing a built-in `CategoryId` or toolchain `Id` — including from a custom pack — is a hard error, never a silent override. Use a new `Id` to add a custom toolchain. Run `Get-PtmCatalog -Strict` (used by CI) to turn invalid/malformed packs into errors instead of warnings.
 2. **Add its personal config INI at `config\toolchains\<id>.ini`** with `[Toolchain]` overrides (`InstallDir`, `InstallMode`, `Arch`, `Version`, `OptionalProfiles`), `[Env]`, and any applicable native config sections (or `[Workloads]` for Visual Studio).
 3. **Add opt-in profiles under `profiles\<id>\*.ini`** — they automatically appear in `--profiles <id>` and TUI action `[4] Apply Per-Toolchain Profile`.
 

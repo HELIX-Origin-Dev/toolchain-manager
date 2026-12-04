@@ -9,6 +9,95 @@ if (-not (Get-Command -Name Write-Log -ErrorAction SilentlyContinue)) {
     . "$(Split-Path -Path $PSScriptRoot -Parent)\event\logger.ps1"
 }
 
+function Test-IsSystemProtectedDirectory {
+    param(
+        [string]$Directory,
+        [switch]$AllowProgramFilesChildren
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Directory)) { return $true }
+    $Clean = $Directory.Trim().Trim('"')
+    if ($Clean -match '(^|[\\/])\.\.([\\/]|$)') { return $true }
+    if (-not [System.IO.Path]::IsPathFullyQualified($Clean)) { return $true }
+
+    try {
+        $Full = [System.IO.Path]::GetFullPath($Clean).TrimEnd('\')
+    } catch {
+        return $true
+    }
+
+    # Drive roots and UNC locations are never valid recursive-deletion targets.
+    if ($Full -match '^[A-Za-z]:$' -or $Full.StartsWith('\\')) { return $true }
+    if ($Full -imatch '^[A-Za-z]:\\Users$') { return $true }
+
+    # Protect the current profile and well-known user folders by their actual paths,
+    # including systems where those folders were redirected away from %USERPROFILE%.
+    $ExactPaths = [System.Collections.Generic.List[string]]::new()
+    foreach ($EnvName in @('USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'OneDrive')) {
+        $EnvValue = [Environment]::GetEnvironmentVariable($EnvName)
+        if (-not [string]::IsNullOrWhiteSpace($EnvValue)) { $ExactPaths.Add($EnvValue.Trim().Trim('"').TrimEnd('\')) }
+    }
+    foreach ($KnownFolder in @('Desktop', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos')) {
+        try {
+            $FolderEnum = [Enum]::Parse([Environment+SpecialFolder], $KnownFolder)
+            $KnownPath = [Environment]::GetFolderPath($FolderEnum)
+            if (-not [string]::IsNullOrWhiteSpace($KnownPath)) { $ExactPaths.Add($KnownPath.TrimEnd('\')) }
+        } catch {}
+    }
+    foreach ($ExactPath in $ExactPaths) {
+        if ($Full.Equals($ExactPath, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+
+    # Protect profile roots and common data folders for other local users too.
+    if ($Full -imatch '^[A-Za-z]:\\Users\\[^\\]+(?:\\(?:Desktop|Documents|Downloads|Music|Pictures|Videos|OneDrive|AppData|AppData\\Local|AppData\\Roaming|AppData\\Local\\Temp))?$') {
+        return $true
+    }
+
+    if ($Full -imatch '^[A-Za-z]:\\(Windows|ProgramData)(\\|$)') { return $true }
+    if ($Full -imatch '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\WindowsApps(\\|$)') { return $true }
+
+    if ($Full -imatch '^[A-Za-z]:\\(Program Files|Program Files \(x86\))(\\|$)') {
+        $IsExactRoot = ($Full -imatch '^[A-Za-z]:\\(Program Files|Program Files \(x86\))$')
+        return (-not $AllowProgramFilesChildren -or $IsExactRoot)
+    }
+
+    return $false
+}
+
+function Resolve-PtmSafeDirectoryPath {
+    param(
+        [string]$Directory,
+        [switch]$AllowProgramFilesChildren
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Directory)) {
+        throw "Install directory must not be empty."
+    }
+    $Clean = $Directory.Trim().Trim('"')
+    if ($Clean -match '(^|[\\/])\.\.([\\/]|$)') {
+        throw "Install directory '$Directory' must not contain parent-directory ('..') segments."
+    }
+    if (-not [System.IO.Path]::IsPathFullyQualified($Clean)) {
+        throw "Install directory '$Directory' must be an absolute, fully qualified path."
+    }
+
+    try {
+        $Full = [System.IO.Path]::GetFullPath($Clean)
+    } catch {
+        throw "Install directory '$Directory' is invalid: $($_.Exception.Message)"
+    }
+    $Comparable = $Full.TrimEnd('\')
+    $Root = [System.IO.Path]::GetPathRoot($Full)
+    if (-not [string]::IsNullOrWhiteSpace($Root) -and $Comparable.Equals($Root.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing drive or share root '$Full' as an install/delete target."
+    }
+    if (Test-IsSystemProtectedDirectory -Directory $Full -AllowProgramFilesChildren:$AllowProgramFilesChildren) {
+        throw "Refusing protected directory '$Full' as an install/delete target."
+    }
+
+    return $Comparable
+}
+
 function Test-PortableZipUrl {
     param(
         [Parameter(Mandatory = $true)]
@@ -256,12 +345,45 @@ function Invoke-FileDownloadWithProgress {
     }
 }
 
+function Get-PtmChecksumAlgorithmName {
+    param(
+        [string]$ExpectedHash = "",
+        [string]$Algorithm = ""
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Algorithm)) {
+        $Norm = $Algorithm.Trim().ToUpperInvariant() -replace '_', '-'
+        switch ($Norm) {
+            { $_ -in @("SHA256", "SHA-256") }  { return "SHA256" }
+            { $_ -in @("SHA512", "SHA-512") }  { return "SHA512" }
+            { $_ -in @("SHA3-256", "SHA3256") } { return "SHA3-256" }
+            default {
+                throw "Unsupported checksum algorithm '$Algorithm'. Expected SHA256, SHA512, or SHA3-256."
+            }
+        }
+    }
+
+    $Clean = ([string]$ExpectedHash).Trim().ToLowerInvariant()
+    if ($Clean -match '^sha3[-_]?256:(.+)$') { return "SHA3-256" }
+    if ($Clean -match '^sha256:(.+)$')      { return "SHA256" }
+    if ($Clean -match '^sha512:(.+)$')      { return "SHA512" }
+    if ([string]::IsNullOrWhiteSpace($Clean)) { return "" }
+
+    switch ($Clean.Length) {
+        64  { return "SHA256" }
+        128 { return "SHA512" }
+        default {
+            throw "Unsupported checksum length ($($Clean.Length) hex chars). Expected SHA-256 (64), SHA3-256 (64), or SHA-512 (128)."
+        }
+    }
+}
+
 function Get-FileHashHex {
     param(
         [Parameter(Mandatory = $true)]
         [string]$FilePath,
 
-        [ValidateSet("SHA256", "SHA512")]
+        [ValidateSet("SHA256", "SHA512", "SHA3-256")]
         [string]$Algorithm = "SHA256"
     )
 
@@ -269,10 +391,23 @@ function Get-FileHashHex {
         throw "Cannot compute ${Algorithm}: file not found at '$FilePath'."
     }
 
-    $Hasher = if ($Algorithm -eq "SHA512") {
-        [System.Security.Cryptography.SHA512]::Create()
-    } else {
-        [System.Security.Cryptography.SHA256]::Create()
+    $Hasher = switch ($Algorithm) {
+        "SHA512" {
+            [System.Security.Cryptography.SHA512]::Create()
+        }
+        "SHA3-256" {
+            $Sha3Type = [type]::GetType('System.Security.Cryptography.SHA3_256, System.Security.Cryptography', $false)
+            if (-not $Sha3Type) {
+                throw "SHA3-256 is not available in this .NET runtime."
+            }
+            if (-not $Sha3Type::IsSupported) {
+                throw "SHA3-256 is not supported on this OS/platform."
+            }
+            $Sha3Type::Create()
+        }
+        default {
+            [System.Security.Cryptography.SHA256]::Create()
+        }
     }
 
     $Stream = [System.IO.File]::OpenRead($FilePath)
@@ -296,27 +431,26 @@ function Get-FileSha512 {
     return (Get-FileHashHex -FilePath $FilePath -Algorithm "SHA512")
 }
 
+function Get-FileSha3_256 {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+    return (Get-FileHashHex -FilePath $FilePath -Algorithm "SHA3-256")
+}
+
 function Test-FileChecksum {
     param(
         [Parameter(Mandatory = $true)]
         [string]$FilePath,
 
         [Parameter(Mandatory = $true)]
-        [string]$ExpectedHash
+        [string]$ExpectedHash,
+
+        [string]$Algorithm = ""
     )
 
-    $Expected = $ExpectedHash.Trim().ToLowerInvariant()
-    if ($Expected -match '^(?:sha256|sha512):(.+)$') {
-        $Expected = $Matches[1].Trim()
-    }
-
-    $Alg = switch ($Expected.Length) {
-        64  { "SHA256" }
-        128 { "SHA512" }
-        default {
-            throw "Unsupported checksum length ($($Expected.Length) hex chars). Expected SHA-256 (64) or SHA-512 (128)."
-        }
-    }
+    $RawExpected = $ExpectedHash.Trim().ToLowerInvariant()
+    $Alg         = Get-PtmChecksumAlgorithmName -ExpectedHash $RawExpected -Algorithm $Algorithm
+    $Expected    = $RawExpected -replace '^(?:sha3[-_]?256|sha256|sha512):', ''
+    $Expected    = $Expected.Trim()
 
     $Actual = Get-FileHashHex -FilePath $FilePath -Algorithm $Alg
     Write-Log "$Alg check | Expected='$Expected' | Actual='$Actual'" "DEBUG"
@@ -455,9 +589,11 @@ function Remove-FolderWithProgress {
         [Parameter(Mandatory = $true)]
         [string]$FolderPath,
 
-        [string]$TaskLabel = "Deleting Files"
+        [string]$TaskLabel = "Deleting Files",
+        [switch]$AllowProgramFilesChildren
     )
 
+    $FolderPath = Resolve-PtmSafeDirectoryPath -Directory $FolderPath -AllowProgramFilesChildren:$AllowProgramFilesChildren
     if (-not [System.IO.Directory]::Exists($FolderPath)) {
         return $true
     }
@@ -527,10 +663,11 @@ function Clear-ToolchainRuntimePayload {
         [Parameter(Mandatory = $true)]
         [string]$InstallDir,
 
-        [string[]]$PreserveNames = @("data", "toolchain-portable.json")
+        [string[]]$PreserveNames = @("data", "toolchain-portable.json"),
+        [switch]$AllowProgramFilesChildren
     )
 
-    $CleanDir = $InstallDir.Trim().Trim('"').TrimEnd('\')
+    $CleanDir = Resolve-PtmSafeDirectoryPath -Directory $InstallDir -AllowProgramFilesChildren:$AllowProgramFilesChildren
     if (-not [System.IO.Directory]::Exists($CleanDir)) { return $true }
 
     $PreserveSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -545,7 +682,7 @@ function Clear-ToolchainRuntimePayload {
     Get-ChildItem -LiteralPath $CleanDir -Force -ErrorAction SilentlyContinue | ForEach-Object {
         if ($PreserveSet.Contains($_.Name)) { return }
         if ($_.PSIsContainer) {
-            $Ok = Remove-FolderWithProgress -FolderPath $_.FullName -TaskLabel "Cleaning $($_.Name)"
+            $Ok = Remove-FolderWithProgress -FolderPath $_.FullName -TaskLabel "Cleaning $($_.Name)" -AllowProgramFilesChildren:$AllowProgramFilesChildren
             if (-not $Ok) { $AllOk = $false }
         } else {
             try {

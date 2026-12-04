@@ -40,8 +40,58 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
     It 'protects system directories from blind folder deletion' {
         Test-IsSystemProtectedDirectory -Directory 'C:\Windows\System32' | Should -BeTrue
         Test-IsSystemProtectedDirectory -Directory 'C:\Program Files\Git' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory 'C:\Program Files\Git' -AllowProgramFilesChildren | Should -BeFalse
+        Test-IsSystemProtectedDirectory -Directory 'C:\Program Files' -AllowProgramFilesChildren | Should -BeTrue
         Test-IsSystemProtectedDirectory -Directory 'C:\' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory '\\server\share\Git' | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory $env:USERPROFILE | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory (Join-Path $env:USERPROFILE 'Documents') | Should -BeTrue
+        Test-IsSystemProtectedDirectory -Directory (Join-Path $env:USERPROFILE 'Documents\Git') | Should -BeFalse
         Test-IsSystemProtectedDirectory -Directory 'D:\Tools\Git' | Should -BeFalse
+    }
+
+    It 'rejects unsafe install paths and requires a managed target even with -Force' {
+        { Resolve-PtmSafeDirectoryPath -Directory 'relative\Git' } | Should -Throw '*absolute*'
+        { Resolve-PtmSafeDirectoryPath -Directory 'C:\Tools\..\Git' } | Should -Throw '*parent-directory*'
+        { Resolve-PtmSafeDirectoryPath -Directory 'C:\' } | Should -Throw '*root*'
+        { Resolve-PtmSafeDirectoryPath -Directory $env:USERPROFILE } | Should -Throw '*protected*'
+
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-safe-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            $foreignDir = Join-Path $work 'Foreign'
+            New-Item -ItemType Directory -Path $foreignDir -Force | Out-Null
+            Set-Content -Path (Join-Path $foreignDir 'do-not-delete.txt') -Value 'user-data'
+
+            $tc = @{ Id = 'fake-tool'; Name = 'Fake Tool'; FolderName = 'FakeTool' }
+            $cfg = @{ BaseInstallDir = (Join-Path $work 'Managed'); ScriptRoot = $script:RepoRoot }
+
+            # Force suppresses confirmation only; the unmanaged target must still fail closed.
+            { Uninstall-AllToolchainInstallations -Toolchain $tc -Config $cfg -TargetDir $foreignDir -PortableOnly -Force } |
+                Should -Throw '*not a recorded managed install*'
+            Test-Path -LiteralPath (Join-Path $foreignDir 'do-not-delete.txt') -PathType Leaf | Should -BeTrue
+
+            # A valid managed marker permits a non-canonical directory.
+            @{ id = 'fake-tool'; installMode = 'portable' } | ConvertTo-Json |
+                Set-Content -Path (Join-Path $foreignDir 'toolchain-portable.json') -Encoding UTF8
+            (Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $foreignDir -Config $cfg) | Should -Be $foreignDir
+
+            # Refuse recursive target if immediate children hold sibling managed toolchains.
+            $siblingDir = Join-Path $foreignDir 'OtherTool'
+            New-Item -ItemType Directory -Path $siblingDir -Force | Out-Null
+            @{ id = 'other-tool'; installMode = 'portable' } | ConvertTo-Json |
+                Set-Content -Path (Join-Path $siblingDir 'toolchain-portable.json') -Encoding UTF8
+            { Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $foreignDir -Config $cfg } |
+                Should -Throw '*parent container holding sibling managed toolchain*'
+
+            # A canonical legacy install below Program Files is allowed without a marker,
+            # while Program Files itself remains protected (no filesystem write needed).
+            $pfCfg = @{ BaseInstallDir = 'C:\Program Files\Toolchains'; ScriptRoot = $script:RepoRoot }
+            $pfDir = 'C:\Program Files\Toolchains\FakeTool'
+            (Assert-ManagedToolchainDestructiveTarget -Toolchain $tc -InstallDir $pfDir -Config $pfCfg) | Should -Be $pfDir
+        } finally {
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     It 'avoids double-listing Standard-mode custom-dir installs that already have an ARP entry and supports StandardCheckExe' {
@@ -76,6 +126,12 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
             $rustHits = @(Find-AllToolchainInstallations -Toolchain $rust -Config $cfg -TargetDir $rustDir -PreloadedUninstallEntries @())
             $rustHits.Count | Should -BeGreaterOrEqual 1
             $rustHits[0].DisplayName | Should -Match 'Managed Standard'
+
+            # Parent discovery when CheckExe is at root and PATH points to BinSubDir (e.g. VSCode\bin -> VSCode\Code.exe)
+            $vscBin = Join-Path $stdDir 'bin'
+            New-Item -ItemType Directory -Path $vscBin -Force | Out-Null
+            $resolvedRoot = Resolve-ToolchainRootFromPathSegment -PathSegment $vscBin -Toolchain $vsc -CheckCandidates @($vsc.CheckExe)
+            $resolvedRoot | Should -Be $stdDir
         } finally {
             if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
         }
@@ -124,5 +180,96 @@ Describe 'Toolchain Manager — Universal Discovery, Uninstall Verification & Mi
         $node = Find-PtmToolchain -Id 'nodejs'
         $node.OptionalToolchains | Should -Contain 'python'
         $node.OptionalToolchains | Should -Contain 'mingw'
+    }
+
+    It 'merges missing Git auth/signing sections, remaps stale gh helpers and ~/.ssh, and locks down private SSH key ACLs' {
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-gitmig-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            $toolsRoot = Join-Path $work 'tools'
+            $gitDir    = Join-Path $toolsRoot 'Git'
+            $dataDir   = Join-Path $gitDir 'data'
+            $sshDir    = Join-Path $dataDir 'ssh'
+            $ghBinDir  = Join-Path $toolsRoot 'GitHubCLI\bin'
+            New-Item -ItemType Directory -Path $sshDir, $ghBinDir -Force | Out-Null
+
+            Set-Content -Path (Join-Path $ghBinDir 'gh.exe') -Value 'stub'
+            $portCfg = Join-Path $dataDir 'gitconfig'
+            $hostCfg = Join-Path $work 'host.gitconfig'
+            "[core]`n`tlongpaths = true`n" | Set-Content -Path $portCfg -Encoding UTF8
+
+            $homeSsh = (Join-Path $env:USERPROFILE '.ssh') -replace '\\', '/'
+            @"
+[core]
+	autocrlf = input
+[user]
+	name = test-user
+	email = test@example.com
+	signingkey = $homeSsh/id_ed25519_signing.pub
+[credential "https://github.com"]
+	helper = !'D:\MISSING\gh.exe' auth git-credential
+[gpg]
+	format = ssh
+"@ | Set-Content -Path $hostCfg -Encoding UTF8
+
+            (Merge-GitConfigMissingSections -PortableGitConfigPath $portCfg -HostGitConfigPath $hostCfg) | Should -BeTrue
+            $null = Update-MigratedConfigPaths -ToolchainId 'git' -NewInstallDir $gitDir
+            $raw = Get-Content -Path $portCfg -Raw
+            $raw | Should -Match 'longpaths = true'
+            $raw | Should -Match 'email = test@example\.com'
+            $gitSlash = $gitDir -replace '\\', '/'
+            $raw | Should -Match ([regex]::Escape("$gitSlash/data/ssh/id_ed25519_signing.pub"))
+            $raw | Should -Match ([regex]::Escape((Join-Path $ghBinDir 'gh.exe')))
+
+            $privKey = Join-Path $sshDir 'id_ed25519_signing'
+            $pubKey  = Join-Path $sshDir 'id_ed25519_signing.pub'
+            Set-Content -Path $privKey -Value 'PRIVATE'
+            Set-Content -Path $pubKey  -Value 'PUBLIC'
+            (Protect-PortableSshPrivateKeys -SshDir $sshDir) | Should -Be 1
+            $privAcl = Get-Acl -LiteralPath $privKey
+            @($privAcl.Access | Where-Object { $_.IdentityReference.Value -match 'Authenticated Users|BUILTIN\\Users' }).Count | Should -Be 0
+
+            # General all-toolchain merge + missing portable fields injection (VS Code JSON, Node npmrc, NuGet XML)
+            $vscDest = Join-Path $work 'vscode.json'
+            $vscHost = Join-Path $work 'vscode-host.json'
+            '{"editor.fontSize":14}' | Set-Content -Path $vscDest -Encoding UTF8
+            '{"editor.fontSize":12,"window.autoDetectColorScheme":true,"nested":{"keep":1}}' | Set-Content -Path $vscHost -Encoding UTF8
+            (Merge-MigratedConfigFile -DestFile $vscDest -SrcFile $vscHost) | Should -BeTrue
+            $mergedJson = Get-Content -Path $vscDest -Raw | ConvertFrom-Json
+            $mergedJson.'editor.fontSize' | Should -Be 14
+            $mergedJson.'window.autoDetectColorScheme' | Should -BeTrue
+            $mergedJson.nested.keep | Should -Be 1
+
+            $nodeDir = Join-Path $toolsRoot 'NodeJS'
+            $nodeData = Join-Path $nodeDir 'data'
+            New-Item -ItemType Directory -Path $nodeData -Force | Out-Null
+            "registry=https://registry.npmjs.org/`n" | Set-Content -Path (Join-Path $nodeData 'npmrc') -Encoding UTF8
+            (Update-MigratedConfigPaths -ToolchainId 'nodejs' -NewInstallDir $nodeDir) | Should -Be 1
+            $npmrcTxt = Get-Content -Path (Join-Path $nodeData 'npmrc') -Raw
+            $npmrcTxt | Should -Match ([regex]::Escape("prefix=$nodeData\npm-global"))
+            $npmrcTxt | Should -Match ([regex]::Escape("cache=$nodeData\npm-cache"))
+
+            $netDir  = Join-Path $toolsRoot 'DotNet'
+            $netData = Join-Path $netDir 'data'
+            New-Item -ItemType Directory -Path (Join-Path $netData 'nuget') -Force | Out-Null
+            '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>' |
+                Set-Content -Path (Join-Path $netData 'nuget\NuGet.Config') -Encoding UTF8
+            (Update-MigratedConfigPaths -ToolchainId 'dotnet' -NewInstallDir $netDir) | Should -Be 1
+            (Get-Content -Path (Join-Path $netData 'nuget\NuGet.Config') -Raw) | Should -Match ([regex]::Escape("$netData\nuget\packages"))
+
+            # Moved sibling directory repair (e.g. D:\CLI\Ripgrep -> tools\Ripgrep) + expanded migration rules
+            $rgDir = Join-Path $toolsRoot 'Ripgrep'
+            New-Item -ItemType Directory -Path $rgDir -Force | Out-Null
+            '{"ripgrep.dir":"D:\\OLD_CLI\\Ripgrep"}' | Set-Content -Path $vscDest -Encoding UTF8
+            $null = Copy-Item -Path $vscDest -Destination (Join-Path $dataDir 'check-sibling.json') -Force
+            (Update-MigratedConfigPaths -ToolchainId 'git' -NewInstallDir $gitDir) | Should -Be 1
+            (Get-Content -Path (Join-Path $dataDir 'check-sibling.json') -Raw) | Should -Match ([regex]::Escape(($rgDir -replace '\\', '\\')))
+
+            foreach ($tid in @('php','ruby','deno','flutter','android-sdk','java','ripgrep','fd','zoxide','ffmpeg','postgresql','mariadb','sqlite','duckdb','ollama')) {
+                @(Get-HostConfigMigrationRules -ToolchainId $tid).Count | Should -BeGreaterOrEqual 1
+            }
+        } finally {
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 }

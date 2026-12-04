@@ -16,6 +16,9 @@ Describe 'Toolchain Manager — Catalog, Modes & Visual Studio Workloads' {
 
         $ids = @($all | ForEach-Object { $_.Id })
         ($ids | Select-Object -Unique).Count | Should -Be $ids.Count
+
+        # CI gate: every real built-in/custom pack must satisfy strict validation.
+        (Get-PtmCatalog -Strict).Count | Should -BeGreaterOrEqual 8
     }
 
     It 'validates every toolchain defines required schema fields, resolver(s), personal config INI, profile, and UninstallMatch' {
@@ -79,5 +82,137 @@ Describe 'Toolchain Manager — Catalog, Modes & Visual Studio Workloads' {
         (Find-PtmToolchain -Id 'postgres').Id | Should -Be 'postgresql'
         (Find-PtmToolchain -Id 'llm').Id | Should -Be 'ollama'
         (Search-PtmCatalog -Query 'git').Count | Should -BeGreaterOrEqual 3
+    }
+
+    It 'rejects duplicate category/toolchain IDs and fails invalid packs in strict mode' {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "tm-cat-$PID"
+        if (Test-Path $root) { Remove-Item -Path $root -Recurse -Force }
+        try {
+            New-Item -ItemType Directory -Path (Join-Path $root 'custom') -Force | Out-Null
+
+            @'
+return @{
+    CategoryId = 'cat-one'
+    Name = 'Category One'
+    Toolchains = @(
+        @{ Id = 'tool-one'; Name = 'Tool One'; FolderName = 'ToolOne'; CheckExe = 'one.exe'; BinSubDirs = @('.'); UninstallMatch = @{ DisplayNames = @('One') }; Resolve = { param($Version, $Arch) } }
+    )
+}
+'@ | Set-Content -Path (Join-Path $root '01_one.ps1') -Encoding UTF8
+
+            $ok = Get-PtmCatalog -ToolchainsDir $root
+            $ok.Count | Should -Be 1
+            $ok[0].Toolchains[0].CategoryId | Should -Be 'cat-one'
+
+            @'
+return @{
+    CategoryId = 'cat-one'
+    Name = 'Category Duplicate'
+    Toolchains = @()
+}
+'@ | Set-Content -Path (Join-Path $root '02_dup_category.ps1') -Encoding UTF8
+            { Get-PtmCatalog -ToolchainsDir $root } | Should -Throw '*Duplicate category id*'
+            Remove-Item -LiteralPath (Join-Path $root '02_dup_category.ps1') -Force
+
+            @'
+return @{
+    CategoryId = 'cat-two'
+    Name = 'Category Two'
+    Toolchains = @(
+        @{ Id = 'tool-one'; Name = 'Tool One Dup'; FolderName = 'ToolOneDup'; CheckExe = 'one.exe'; BinSubDirs = @('.'); UninstallMatch = @{ DisplayNames = @('One') }; Resolve = { param($Version, $Arch) } }
+    )
+}
+'@ | Set-Content -Path (Join-Path $root '02_dup_tool.ps1') -Encoding UTF8
+            { Get-PtmCatalog -ToolchainsDir $root } | Should -Throw '*Duplicate toolchain id*'
+            Remove-Item -LiteralPath (Join-Path $root '02_dup_tool.ps1') -Force
+
+            Set-Content -LiteralPath (Join-Path $root '03_bad.ps1') -Value 'return 42' -Encoding UTF8
+            $lenient = Get-PtmCatalog -ToolchainsDir $root -WarningAction SilentlyContinue
+            $lenient.Count | Should -Be 1
+            { Get-PtmCatalog -ToolchainsDir $root -Strict } | Should -Throw '*Invalid toolchain module*'
+        } finally {
+            if (Test-Path $root) { Remove-Item -Path $root -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'enforces PostgreSQL secret token expansion/redaction, fail-closed missing hashes, and strict arch guards' {
+        $prevPg = [Environment]::GetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', 'Process')
+        try {
+            [Environment]::SetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', $null, 'Process')
+            { Expand-PtmInstallSecretArgs -SilentArgs '--superpassword "{pg_super_password}"' } | Should -Throw '*PTM_POSTGRES_SUPERUSER_PASSWORD*'
+
+            $redactedRaw = ConvertTo-PtmRedactedSilentArgs -SilentArgs '--mode unattended --superpassword "{pg_super_password}"'
+            $redactedRaw | Should -Match '<REDACTED:PTM_POSTGRES_SUPERUSER_PASSWORD>'
+            $redactedRaw | Should -Not -Match 'postgres\b'
+
+            [Environment]::SetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', 'unit-test-secret-pw', 'Process')
+            $expanded = Expand-PtmInstallSecretArgs -SilentArgs '--mode unattended --superpassword "{pg_super_password}"'
+            $expanded | Should -Match 'unit-test-secret-pw'
+            $redactedExpanded = ConvertTo-PtmRedactedSilentArgs -SilentArgs $expanded
+            $redactedExpanded | Should -Not -Match 'unit-test-secret-pw'
+            $redactedExpanded | Should -Match '<REDACTED:PTM_POSTGRES_SUPERUSER_PASSWORD>'
+        } finally {
+            [Environment]::SetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', $prevPg, 'Process')
+        }
+
+        # Fail-closed checksum test (local download shadow, no upstream hash -> must reject unless -SkipVerify)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) "tm-chk-failclosed-$PID"
+        if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force }
+        try {
+            $srcDir = Join-Path $work 'src'
+            $zip    = Join-Path $work 'unsigned-tool-1.0.0.zip'
+            $dstDir = Join-Path $work 'install\UnsignedTool'
+            New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
+            Set-Content -Path (Join-Path $srcDir 'unsigned.exe') -Value 'stub'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($srcDir, $zip)
+
+            $script:TmTestMockZipPath = $zip
+            function Invoke-FileDownloadWithProgress {
+                param([string]$Uri, [string]$OutFile, [string]$TaskLabel = "", [int]$TimeoutMinutes = 20, [switch]$AllowSilentPortableInstaller, [switch]$AllowSilentInstaller)
+                Copy-Item -LiteralPath $script:TmTestMockZipPath -Destination $OutFile -Force
+            }
+
+            $unsignedTc = @{
+                Id                = 'unsigned-tool'
+                Name              = 'Unsigned Test Tool'
+                FolderName        = 'UnsignedTool'
+                CheckExe          = 'unsigned.exe'
+                BinSubDirs        = @('.')
+                StripSingleTopDir = $false
+                Resolve           = {
+                    param($Version, $Arch)
+                    New-ZipReleaseResult -Version '1.0.0' -AssetName 'unsigned-tool-1.0.0.zip' -DownloadUrl 'https://example.invalid/unsigned-tool-1.0.0.zip' -ExpectedHash '' -Arch $Arch
+                }
+            }
+            $cfgStrict = Get-ManagerConfig -ScriptRoot $script:RepoRoot
+            $cfgStrict.BaseInstallDir     = (Join-Path $work 'install')
+            $cfgStrict.VerifyChecksum     = 'true'
+            $cfgStrict.AutoAddPath        = 'false'
+            $cfgStrict.AutoAddRegistry    = 'false'
+            $cfgStrict.AutoSetPortableEnv = 'false'
+            $cfgStrict.AutoAddContextMenu = 'false'
+            $cfgStrict.DefaultInstallMode = 'portable'
+            $cfgStrict.DefaultArch        = 'x64'
+
+            { Install-PortableToolchain -Toolchain $unsignedTc -Config $cfgStrict -TargetDir $dstDir -InstallMode 'portable' } | Should -Throw '*Checksum verification is required*'
+
+            $ok = Install-PortableToolchain -Toolchain $unsignedTc -Config $cfgStrict -TargetDir $dstDir -InstallMode 'portable' -SkipVerify
+            $ok.Success | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $dstDir 'unsigned.exe') -PathType Leaf | Should -BeTrue
+        } finally {
+            $script:TmTestMockZipPath = $null
+            if (Test-Path $work) { Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+
+        # Strict arch guards must reject unsupported arm64 requests offline before any network fallback
+        { Resolve-FlutterZipRelease -Arch 'arm64' }   | Should -Throw '*x64 only*'
+        { Resolve-FfmpegZipRelease -Arch 'arm64' }    | Should -Throw '*x64 only*'
+        { Resolve-PostgreSqlRelease -Arch 'arm64' }   | Should -Throw '*x64 only*'
+        { Resolve-MariaDbRelease -Arch 'arm64' }      | Should -Throw '*x64 only*'
+        { Resolve-MongoDbRelease -Arch 'arm64' }      | Should -Throw '*x64 only*'
+        { Resolve-SqliteZipRelease -Arch 'arm64' }    | Should -Throw '*x64 only*'
+        { Resolve-GitHubZipRelease -Repo 'oven-sh/bun' -AssetPatterns @{ x64 = '^bun-windows-x64\.zip$' } -Arch 'arm64' } | Should -Throw '*not supported*'
+        { Resolve-GitHubInstallerRelease -Repo 'BurntSushi/ripgrep' -AssetPatterns @{ x64 = '^rg\.exe$' } -SilentArgs '/S' -Arch 'arm64' } | Should -Throw '*not supported*'
     }
 }

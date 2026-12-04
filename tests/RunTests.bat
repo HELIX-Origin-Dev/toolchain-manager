@@ -18,13 +18,19 @@ if "%TESTS_DIR:~-1%"=="\" set "TESTS_DIR=%TESTS_DIR:~0,-1%"
 chcp 65001 >nul 2>&1
 title Toolchain Manager Test Suite
 
-where pwsh >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] PowerShell 7 ^(pwsh.exe^) was not found in PATH.
+set "PWSH_EXE=%ProgramFiles%\PowerShell\7\pwsh.exe"
+if not exist "%PWSH_EXE%" set "PWSH_EXE="
+if not defined PWSH_EXE (
+    for /f "delims=" %%I in ('where pwsh 2^>nul') do (
+        if not defined PWSH_EXE if exist "%%I" set "PWSH_EXE=%%I"
+    )
+)
+if not defined PWSH_EXE (
+    echo [ERROR] PowerShell 7 ^(pwsh.exe^) was not found.
     if "%~1"=="" pause
     exit /b 1
 )
 
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%TESTS_DIR%\Run-Tests.ps1" %*
+"%PWSH_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%TESTS_DIR%\Run-Tests.ps1" %*
 set "EXIT_CODE=%errorlevel%"
 endlocal & exit /b %EXIT_CODE%

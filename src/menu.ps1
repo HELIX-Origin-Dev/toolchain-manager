@@ -112,6 +112,7 @@ $($c.Bright)USAGE$($c.Reset)
   ToolchainManager.bat --search <query>                   Search toolchains by name, ID, category, or tag
   ToolchainManager.bat --status [id]                      Show ALL detected installations (Managed, System, Winget, Scoop, Choco)
   ToolchainManager.bat --install <id> [options]           Install silently to chosen directory (Standard installer default; --portable optional)
+  ToolchainManager.bat --migrate <id> [options]           Migrate configs/packages, install Portable (or Standard), update paths & dedupe copies
   ToolchainManager.bat --update <id|all> [options]        Update existing installation (preserves data\ in portable mode)
   ToolchainManager.bat --configure <id> [options]         Apply config\toolchains\<id>.ini, profiles, PATH & official HKCU Reg
   ToolchainManager.bat --profiles [id]                    List per-toolchain opt-in profiles (profiles\<id>\*.ini)
@@ -133,10 +134,12 @@ $($c.Bright)OPTIONS$($c.Reset)
   --save-config               With --uninstall: back up internal configs/SSH & package list (skips node_modules/venvs)
   --restore-config            With --install: restore latest saved config backup & remap embedded paths
   --reinstall-packages        With --install: cleanly reinstall packages recorded in saved packages-manifest.json
+  --dedupe, --deduplicate     With --install: automatically remove conflicting/duplicate installations elsewhere
   --portable-only             With --uninstall: target ONLY the managed custom-directory installation
   --registry-only             With --uninstall: remove Registry/PATH/Env only, keep files
   --dry-run, --what-if        Simulate actions with zero downloads or system changes
-  --force                     Skip interactive confirmation prompts
+  --skip-verify               Allow install/update when upstream omits a supported checksum
+  --force                     Skip uninstall confirmation prompts (never bypasses safety checks)
   --no-pause                  Skip trailing pause prompts
   --log [path]                Enable diagnostic log file (default: logs\session-YYYY-MM-DD.log)
 
@@ -296,8 +299,10 @@ $optSaveConfig        = $false
 $optRestoreConfig     = $false
 $optReinstallPackages = $false
 $optWithOptionalTools = $false
+$optDedupe            = $false
 $optPortableOnly      = $false
 $optRegistryOnly      = $false
+$optSkipVerify        = $false
 $optForce             = $false
 $noPause              = $false
 
@@ -322,6 +327,10 @@ if ($CliArgs.Count -gt 0) {
             '^(--install|-i)$' {
                 if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <id> after $arg."); exit 2 }
                 $mode = 'install'; $targetId = $CliArgs[++$i]
+            }
+            '^(--migrate)$' {
+                if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <id> after $arg."); exit 2 }
+                $mode = 'migrate'; $targetId = $CliArgs[++$i]
             }
             '^(--update|-u)$' {
                 if (($i + 1) -ge $CliArgs.Count) { [Console]::Error.WriteLine("[ERROR] Missing <id|all> after $arg."); exit 2 }
@@ -361,8 +370,10 @@ if ($CliArgs.Count -gt 0) {
             '^(--restore-config|--restore-backup)$' { $optRestoreConfig = $true }
             '^(--reinstall-packages)$'  { $optReinstallPackages = $true }
             '^(--with-optional-tools)$' { $optWithOptionalTools = $true }
+            '^(--dedupe|--deduplicate)$' { $optDedupe = $true }
             '^(--portable-only)$'       { $optPortableOnly = $true }
             '^(--registry-only)$'       { $optRegistryOnly = $true }
+            '^(--skip-verify)$'         { $optSkipVerify = $true }
             '^(--force|-f)$'          { $optForce = $true }
             '^(--no-pause|-nopause)$' { $noPause = $true }
             '^(--dry-run|--what-if)$' { $script:DryRun = $true }
@@ -401,7 +412,8 @@ if ($null -ne $mode) {
                 Write-Host "    Type     : $($rel.ArchiveType)"
                 Write-Host "    Asset    : $($rel.AssetName)"
                 Write-Host "    URL      : $($rel.DownloadUrl)"
-                Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<not published>' })"
+                $chkAlg = if ($rel.ContainsKey('ExpectedHashAlgorithm') -and $rel.ExpectedHashAlgorithm) { " ($($rel.ExpectedHashAlgorithm))" } else { "" }
+                Write-Host "    Checksum : $(if ($rel.ExpectedHash) { "$($rel.ExpectedHash)$chkAlg" } else { '<not published — requires --skip-verify>' })"
             }
             'verify-pkg' {
                 $tc = Find-PtmToolchain -Id $targetId
@@ -414,12 +426,18 @@ if ($null -ne $mode) {
                 Write-Host "    Type     : $($rel.ArchiveType)"
                 Write-Host "    Asset    : $($rel.AssetName)"
                 Write-Host "    URL      : $($rel.DownloadUrl)"
-                Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<not published>' })"
+                $chkAlg = if ($rel.ContainsKey('ExpectedHashAlgorithm') -and $rel.ExpectedHashAlgorithm) { " ($($rel.ExpectedHashAlgorithm))" } else { "" }
+                Write-Host "    Checksum : $(if ($rel.ExpectedHash) { "$($rel.ExpectedHash)$chkAlg" } else { '<not published — requires --skip-verify>' })"
             }
             'install' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -Preset $optPreset -InstallMode $optInstallMode -AddContextMenu:$optAddContextMenu -RestoreConfig:$optRestoreConfig -ReinstallPackages:$optReinstallPackages -WithOptionalTools:$optWithOptionalTools -DryRun:$script:DryRun -Force:$optForce
+                $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -Preset $optPreset -InstallMode $optInstallMode -SkipVerify:$optSkipVerify -AddContextMenu:$optAddContextMenu -RestoreConfig:$optRestoreConfig -ReinstallPackages:$optReinstallPackages -WithOptionalTools:$optWithOptionalTools -Deduplicate:$optDedupe -DryRun:$script:DryRun
+            }
+            'migrate' {
+                $tc = Find-PtmToolchain -Id $targetId
+                if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
+                $null = Invoke-ToolchainMigration -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -Preset $optPreset -InstallMode $optInstallMode -SkipVerify:$optSkipVerify -AddContextMenu:$optAddContextMenu -DryRun:$script:DryRun
             }
             'update' {
                 if ($targetId -ieq 'all') {
@@ -427,13 +445,13 @@ if ($null -ne $mode) {
                         $info = Get-InstalledToolchainInfo -Toolchain $tc -Config $script:Cfg
                         if ($info.Installed) {
                             $useMode = if ($optInstallMode) { $optInstallMode } else { $info.InstallMode }
-                            $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $info.InstallDir -Arch $optArch -InstallMode $useMode -IsUpdate -DryRun:$script:DryRun -Force:$optForce
+                            $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $info.InstallDir -Arch $optArch -InstallMode $useMode -IsUpdate -SkipVerify:$optSkipVerify -DryRun:$script:DryRun
                         }
                     }
                 } else {
                     $tc = Find-PtmToolchain -Id $targetId
                     if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                    $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -InstallMode $optInstallMode -IsUpdate -DryRun:$script:DryRun -Force:$optForce
+                    $null = Install-PortableToolchain -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -Version $optVersion -Arch $optArch -InstallMode $optInstallMode -IsUpdate -SkipVerify:$optSkipVerify -DryRun:$script:DryRun
                 }
             }
             'configure' {
@@ -444,7 +462,7 @@ if ($null -ne $mode) {
             'uninstall' {
                 $tc = Find-PtmToolchain -Id $targetId
                 if (-not $tc) { throw "Unknown toolchain ID '$targetId'." }
-                $null = Uninstall-AllToolchainInstallations -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -SaveConfig:$optSaveConfig -PortableOnly:$optPortableOnly -RegistryOnly:$optRegistryOnly -DryRun:$script:DryRun
+                $null = Uninstall-AllToolchainInstallations -Toolchain $tc -Config $script:Cfg -TargetDir $optDir -SaveConfig:$optSaveConfig -PortableOnly:$optPortableOnly -RegistryOnly:$optRegistryOnly -DryRun:$script:DryRun -Force:$optForce
             }
         }
     } catch {
@@ -760,7 +778,8 @@ function Show-ToolchainActionMenu {
             @{ Key = '6'; Id = 'context-menu';   Label = 'Add HKCU Explorer Context Menu ("Open Prompt Here")' },
             @{ Key = '7'; Id = 'verify-pkg';     Label = "Verify Live Upstream Package & Checksum ($($effMode.ToUpperInvariant()))" },
             @{ Key = '8'; Id = 'uninstall-reg';  Label = 'Uninstall — Remove Managed Registry / PATH / Env Only' },
-            @{ Key = '9'; Id = 'uninstall-any';  Label = 'Uninstall — Find & Remove ANY Install (Managed / System / Winget / Scoop / Choco)' }
+            @{ Key = '9'; Id = 'uninstall-any';  Label = 'Uninstall — Find & Remove ANY Install (Managed / System / Winget / Scoop / Choco)' },
+            @{ Key = '0'; Id = 'migrate';        Label = 'Migrate & Dedupe -> Portable/Target (Preserve Configs, Update Paths & Clean Copies)' }
         )
 
         $cfgRel = "config\toolchains\$($Toolchain.Id).ini"
@@ -806,7 +825,7 @@ function Show-ToolchainActionMenu {
         }
 
         $dot  = [char]0x00B7
-        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Run $dot 1-9 Jump $dot M Mode $dot B/Esc Back $dot D Dry-Run"
+        $hint = "$([char]0x2191)/$([char]0x2193) Move $dot Enter Run $dot 1-9,0 Jump $dot M Mode $dot B/Esc Back $dot D Dry-Run"
         Build-FooterBlock -Sb $sb -HintPlain $hint -Width $w
         Write-Frame -Sb $sb -FullClear:$needsFullClear
         $needsFullClear = $false
@@ -887,7 +906,28 @@ function Show-ToolchainActionMenu {
                             $ansO = (Read-Host "  Install optional companion tools ($optDesc)? [y/N]").Trim()
                             $doOpt = ($ansO -imatch '^y')
                         }
-                        $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -TargetDir $chosenDir -Preset $chosenPreset -InstallMode $chosenMode -RestoreConfig:$doRestore -ReinstallPackages:$doReinst -WithOptionalTools:$doOpt -DryRun:$script:DryRun
+                        $savedPgSecret = $null
+                        $hadPgSecret   = $false
+                        try {
+                            if ($Toolchain.Id -eq 'postgresql' -and $chosenMode -eq 'standard' -and -not $script:DryRun -and [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', 'Process'))) {
+                                $sec = Read-Host "  Enter superuser password for PostgreSQL unattended setup" -AsSecureString
+                                $ptr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+                                try {
+                                    $plain = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+                                } finally {
+                                    [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+                                }
+                                $savedPgSecret = [Environment]::GetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', 'Process')
+                                $hadPgSecret   = $true
+                                [Environment]::SetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', $plain, 'Process')
+                                $plain = $null
+                            }
+                            $null = Install-PortableToolchain -Toolchain $Toolchain -Config $script:Cfg -TargetDir $chosenDir -Preset $chosenPreset -InstallMode $chosenMode -RestoreConfig:$doRestore -ReinstallPackages:$doReinst -WithOptionalTools:$doOpt -DryRun:$script:DryRun
+                        } finally {
+                            if ($hadPgSecret) {
+                                [Environment]::SetEnvironmentVariable('PTM_POSTGRES_SUPERUSER_PASSWORD', $savedPgSecret, 'Process')
+                            }
+                        }
                         Set-UiStatus -Message "Installed $($Toolchain.Name) [$chosenMode]" -Kind 'ok'
                     }
                     'update' {
@@ -922,7 +962,8 @@ function Show-ToolchainActionMenu {
                         Write-Host "    Type     : $($rel.ArchiveType)"
                         Write-Host "    Asset    : $($rel.AssetName)"
                         Write-Host "    URL      : $($rel.DownloadUrl)"
-                        Write-Host "    Checksum : $(if ($rel.ExpectedHash) { $rel.ExpectedHash } else { '<upstream unsigned>' })"
+                        $chkAlg = if ($rel.ContainsKey('ExpectedHashAlgorithm') -and $rel.ExpectedHashAlgorithm) { " ($($rel.ExpectedHashAlgorithm))" } else { "" }
+                        Write-Host "    Checksum : $(if ($rel.ExpectedHash) { "$($rel.ExpectedHash)$chkAlg" } else { '<not published — requires --skip-verify>' })"
                         Set-UiStatus -Message "Verified $($rel.InstallMode): $($rel.AssetName)" -Kind 'ok'
                     }
                     'uninstall-reg' {
@@ -933,6 +974,19 @@ function Show-ToolchainActionMenu {
                     }
                     'uninstall-any' {
                         Show-UniversalUninstallPicker -Toolchain $Toolchain
+                    }
+                    'migrate' {
+                        $chosenDir  = ''
+                        $tcResolved = Resolve-ToolchainConfiguration -ToolchainId $Toolchain.Id -ScriptRoot $script:Cfg.ScriptRoot
+                        $hasDirCfg  = (-not [string]::IsNullOrWhiteSpace($tcResolved.Overrides.InstallDir)) -or (-not [string]::IsNullOrWhiteSpace($script:Cfg.BaseInstallDir))
+                        if (-not $hasDirCfg) {
+                            $dirInput = (Read-Host "  Target migration directory [$($info.InstallDir)] (Enter to accept or type custom path)").Trim().Trim('"')
+                            if (-not [string]::IsNullOrWhiteSpace($dirInput)) { $chosenDir = $dirInput }
+                        }
+                        if ($script:DryRun -or (Confirm-PtmAction -Prompt "Migrate $($Toolchain.Name) configs/packages -> Portable/target and remove duplicate installations?")) {
+                            $null = Invoke-ToolchainMigration -Toolchain $Toolchain -Config $script:Cfg -TargetDir $chosenDir -InstallMode $script:ActiveMode -DryRun:$script:DryRun
+                            Set-UiStatus -Message "Migrated & deduplicated $($Toolchain.Name)" -Kind 'ok'
+                        }
                     }
                 }
             } catch {

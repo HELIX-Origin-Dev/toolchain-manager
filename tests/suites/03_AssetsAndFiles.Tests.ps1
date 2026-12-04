@@ -53,10 +53,14 @@ Describe 'Toolchain Manager — Asset Guardrails, Headers, Checksums & Extractio
             Test-FileIsWindowsInstaller -FilePath $msiFile | Should -BeTrue
             Test-FileIsWindowsInstaller -FilePath $txtFile | Should -BeFalse
 
-            $sha256 = Get-FileSha256 -FilePath $zip
-            $sha512 = Get-FileSha512 -FilePath $zip
+            $sha256   = Get-FileSha256 -FilePath $zip
+            $sha512   = Get-FileSha512 -FilePath $zip
+            $sha3_256 = Get-FileSha3_256 -FilePath $zip
             Test-FileChecksum -FilePath $zip -ExpectedHash $sha256 | Should -BeTrue
             Test-FileChecksum -FilePath $zip -ExpectedHash $sha512 | Should -BeTrue
+            Test-FileChecksum -FilePath $zip -ExpectedHash $sha3_256 -Algorithm 'SHA3-256' | Should -BeTrue
+            Test-FileChecksum -FilePath $zip -ExpectedHash ("sha3-256:$sha3_256") | Should -BeTrue
+            Test-FileChecksum -FilePath $zip -ExpectedHash ('0' * 64) -Algorithm 'SHA3-256' | Should -BeFalse
 
             New-Item -ItemType Directory -Path (Join-Path $outDir 'bin'), (Join-Path $outDir 'data') -Force | Out-Null
             Set-Content -Path (Join-Path $outDir 'bin\tool.exe') -Value 'old-bin'

@@ -1,7 +1,7 @@
 name: PR Labeler & Automation
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -10,5 +10,6 @@ permissions:
 
 jobs:
   pr-automation:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     uses: HELIX-Origin-Dev/.github/.github/workflows/reusable-pr-automation.yml@main
     secrets: inherit

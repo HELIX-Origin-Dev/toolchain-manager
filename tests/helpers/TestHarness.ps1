@@ -51,6 +51,7 @@ function Invoke-TmNativeSuiteFile {
 
     $script:TmNativeResults         = [System.Collections.Generic.List[hashtable]]::new()
     $script:TmNativeCurrentDescribe = ''
+    $script:TmNativeCurrentTags     = @()
     $script:TmNativeVerbose         = $VerboseCases.IsPresent
 
     function BeforeAll {
@@ -65,6 +66,7 @@ function Invoke-TmNativeSuiteFile {
             [string[]]$Tag = @()
         )
         $script:TmNativeCurrentDescribe = $Name
+        $script:TmNativeCurrentTags     = @($Tag)
         Write-Host ""
         Write-Host "  Describe $Name" -ForegroundColor Cyan
         & $Fixture
@@ -80,7 +82,7 @@ function Invoke-TmNativeSuiteFile {
             & $Test
             $Sw.Stop()
             $Ms = [Math]::Round($Sw.Elapsed.TotalMilliseconds)
-            $script:TmNativeResults.Add(@{ Describe = $script:TmNativeCurrentDescribe; Name = $Name; Passed = $true; Error = ''; ElapsedMs = $Ms })
+            $script:TmNativeResults.Add(@{ Describe = $script:TmNativeCurrentDescribe; Name = $Name; Tags = $script:TmNativeCurrentTags; Passed = $true; Error = ''; ElapsedMs = $Ms })
             if ($script:TmNativeVerbose) {
                 Write-Host ("    [+] {0} ({1}ms)" -f $Name, $Ms) -ForegroundColor Green
             } else {
@@ -90,7 +92,7 @@ function Invoke-TmNativeSuiteFile {
             $Sw.Stop()
             $Ms = [Math]::Round($Sw.Elapsed.TotalMilliseconds)
             $ErrText = $_.Exception.Message
-            $script:TmNativeResults.Add(@{ Describe = $script:TmNativeCurrentDescribe; Name = $Name; Passed = $false; Error = $ErrText; ElapsedMs = $Ms })
+            $script:TmNativeResults.Add(@{ Describe = $script:TmNativeCurrentDescribe; Name = $Name; Tags = $script:TmNativeCurrentTags; Passed = $false; Error = $ErrText; ElapsedMs = $Ms })
             Write-Host ("    [-] {0}" -f $Name) -ForegroundColor Red
             Write-Host ("        {0}" -f $ErrText) -ForegroundColor DarkRed
         }

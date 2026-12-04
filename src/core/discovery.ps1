@@ -11,18 +11,10 @@
 
 $SrcRoot = Split-Path -Path $PSScriptRoot -Parent
 if (-not (Get-Command -Name Write-Log -ErrorAction SilentlyContinue))               { . "$SrcRoot\event\logger.ps1" }
+if (-not (Get-Command -Name Test-IsSystemProtectedDirectory -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\filesystem.ps1" }
 if (-not (Get-Command -Name Get-NormalizedPathEntries -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\path.ps1" }
 if (-not (Get-Command -Name Find-ExeInOfficialAppPaths -ErrorAction SilentlyContinue)) { . "$SrcRoot\utility\registry.ps1" }
 if (-not (Get-Command -Name Get-ManagerConfig -ErrorAction SilentlyContinue))      { . "$PSScriptRoot\config.ps1" }
-
-function Test-IsSystemProtectedDirectory {
-    param([string]$Directory)
-
-    if ([string]::IsNullOrWhiteSpace($Directory)) { return $true }
-    $Clean = $Directory.Trim().Trim('"').TrimEnd('\')
-    if ($Clean -match '^[A-Za-z]:$') { return $true }
-    return ($Clean -imatch '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData|Users\\[^\\]+\\AppData\\Local\\Microsoft\\WindowsApps)(\\|$)')
-}
 
 function Test-IsCurrentProcessElevated {
     try {
@@ -51,6 +43,72 @@ function Resolve-RootDirFromExe {
         }
     }
     return $(if ($Candidate) { $Candidate.TrimEnd('\') } else { "" })
+}
+
+function Resolve-ToolchainRootFromPathSegment {
+    <#
+    .SYNOPSIS
+        Resolves the toolchain root directory from a PATH segment, handling both
+        segments that directly hold CheckExe and child BinSubDirs (e.g. VSCode\bin).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$PathSegment,
+        [Parameter(Mandatory = $true)][hashtable]$Toolchain,
+        [Parameter(Mandatory = $true)][string[]]$CheckCandidates
+    )
+
+    $SegClean = $PathSegment.Trim().Trim('"').TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($SegClean) -or -not (Test-Path -LiteralPath $SegClean -PathType Container)) {
+        return ""
+    }
+
+    $LeafNames = [System.Collections.Generic.List[string]]::new()
+    foreach ($RelCand in $CheckCandidates) {
+        $Leaf = [System.IO.Path]::GetFileName($RelCand)
+        if (-not [string]::IsNullOrWhiteSpace($Leaf) -and -not $LeafNames.Contains($Leaf)) {
+            $LeafNames.Add($Leaf)
+        }
+    }
+
+    foreach ($Leaf in $LeafNames) {
+        $MaybeExe = Join-Path $SegClean $Leaf
+        if (-not (Test-Path -LiteralPath $MaybeExe -PathType Leaf)) { continue }
+        foreach ($RelCand in $CheckCandidates) {
+            $Root = Resolve-RootDirFromExe -ExePath $MaybeExe -RelativeCheckExe $RelCand
+            if ($Root -and (Test-Path -LiteralPath (Join-Path $Root $RelCand) -PathType Leaf)) {
+                return $Root.TrimEnd('\')
+            }
+        }
+        return $SegClean
+    }
+
+    $BinSubs = [System.Collections.Generic.List[string]]::new()
+    foreach ($Key in @('BinSubDirs', 'StandardBinSubDirs')) {
+        if ($Toolchain.ContainsKey($Key) -and $Toolchain[$Key]) {
+            foreach ($Sub in @($Toolchain[$Key])) {
+                $NormSub = ([string]$Sub).Trim().Trim('\', '/')
+                if (-not [string]::IsNullOrWhiteSpace($NormSub) -and $NormSub -ne '.' -and -not $BinSubs.Contains($NormSub)) {
+                    $BinSubs.Add($NormSub)
+                }
+            }
+        }
+    }
+
+    foreach ($Sub in $BinSubs) {
+        $Suffix = "\$Sub"
+        if ($SegClean.Length -le $Suffix.Length -or -not $SegClean.EndsWith($Suffix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        $CandidateRoot = $SegClean.Substring(0, $SegClean.Length - $Suffix.Length).TrimEnd('\')
+        if ([string]::IsNullOrWhiteSpace($CandidateRoot)) { continue }
+        foreach ($RelCand in $CheckCandidates) {
+            if (Test-Path -LiteralPath (Join-Path $CandidateRoot $RelCand) -PathType Leaf) {
+                return $CandidateRoot
+            }
+        }
+    }
+
+    return ""
 }
 
 function Split-UninstallCommandLine {
@@ -299,7 +357,10 @@ function Find-AllToolchainInstallations {
     $PortableCandidates = [System.Collections.Generic.List[string]]::new()
     if (Get-Command -Name Get-ToolchainInstallDir -ErrorAction SilentlyContinue) {
         $PrimaryDir = Get-ToolchainInstallDir -Toolchain $Toolchain -Config $Config -OverrideDir $TargetDir
-        if (-not [string]::IsNullOrWhiteSpace($PrimaryDir)) { $PortableCandidates.Add($PrimaryDir) }
+        if (-not [string]::IsNullOrWhiteSpace($PrimaryDir) -and
+            -not (Test-IsSystemProtectedDirectory -Directory $PrimaryDir -AllowProgramFilesChildren)) {
+            $PortableCandidates.Add($PrimaryDir)
+        }
     } elseif (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
         $PortableCandidates.Add($TargetDir.Trim().Trim('"').TrimEnd('\'))
     } else {
@@ -320,25 +381,17 @@ function Find-AllToolchainInstallations {
     }
 
     foreach ($Seg in (Get-NormalizedPathEntries -RawPath ([Environment]::GetEnvironmentVariable("Path", "User")))) {
-        $SegClean = $Seg.Trim().Trim('"').TrimEnd('\')
-        if ([string]::IsNullOrWhiteSpace($SegClean) -or -not (Test-Path -LiteralPath $SegClean -PathType Container)) { continue }
-        $MaybeExe = Join-Path $SegClean $ExeName
-        if (Test-Path -LiteralPath $MaybeExe -PathType Leaf) {
-            foreach ($RelCand in $CheckCandidates) {
-                $Root = Resolve-RootDirFromExe -ExePath $MaybeExe -RelativeCheckExe $RelCand
-                if ($Root -and (Test-Path -LiteralPath (Join-Path $Root $RelCand) -PathType Leaf) -and
-                    -not (Test-IsSystemProtectedDirectory -Directory $Root) -and
-                    $Root -inotmatch '\\(scoop|chocolatey|WinGet\\Packages)(\\|$)') {
-                    $PortableCandidates.Add($Root)
-                    break
-                }
-            }
+        $Root = Resolve-ToolchainRootFromPathSegment -PathSegment $Seg -Toolchain $Toolchain -CheckCandidates $CheckCandidates.ToArray()
+        if ($Root -and -not (Test-IsSystemProtectedDirectory -Directory $Root) -and
+            $Root -inotmatch '\\(scoop|chocolatey|WinGet\\Packages)(\\|$)') {
+            $PortableCandidates.Add($Root)
         }
     }
 
     foreach ($Cand in $PortableCandidates) {
         $Clean = $Cand.Trim().Trim('"').TrimEnd('\')
         if ([string]::IsNullOrWhiteSpace($Clean) -or $SeenDirs.Contains($Clean)) { continue }
+        if (Test-IsSystemProtectedDirectory -Directory $Clean -AllowProgramFilesChildren) { continue }
 
         $MatchedExe = $false
         foreach ($RelCand in $CheckCandidates) {
@@ -510,16 +563,8 @@ function Find-AllToolchainInstallations {
             # Skip WindowsApps Microsoft Store execution aliases & package manager shims
             if ($SegClean -imatch '\\(WindowsApps|scoop\\shims|chocolatey\\bin|WinGet\\Links)(\\|$)') { continue }
 
-            $MaybeExe = Join-Path $SegClean $ExeName
-            if (-not (Test-Path -LiteralPath $MaybeExe -PathType Leaf)) { continue }
-
-            $Root = ""
-            foreach ($RelCand in $CheckCandidates) {
-                $TryRoot = Resolve-RootDirFromExe -ExePath $MaybeExe -RelativeCheckExe $RelCand
-                if ($TryRoot -and (Test-Path -LiteralPath (Join-Path $TryRoot $RelCand) -PathType Leaf)) { $Root = $TryRoot; break }
-            }
-            if ([string]::IsNullOrWhiteSpace($Root)) { $Root = $SegClean }
-            $RootClean = $Root.TrimEnd('\')
+            $RootClean = Resolve-ToolchainRootFromPathSegment -PathSegment $SegClean -Toolchain $Toolchain -CheckCandidates $CheckCandidates.ToArray()
+            if ([string]::IsNullOrWhiteSpace($RootClean)) { continue }
 
             # Skip if this folder is managed by a DIFFERENT portable toolchain ID (e.g. git vs git-busybox)
             $OtherMeta = Join-Path $RootClean "toolchain-portable.json"

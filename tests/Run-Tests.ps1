@@ -70,7 +70,7 @@ function Get-DiscoveredSuites {
         $F    = $Files[$i]
         $Raw  = Get-Content -LiteralPath $F.FullName -Raw -Encoding UTF8
         $Desc = if ($Raw -match "Describe\s+'([^']+)'") { $Matches[1] -replace '^Toolchain Manager\s+—\s+', '' } else { $F.BaseName -replace '\.Tests$', '' }
-        $Live = ($Raw -match "-Tag\s+'Live'")
+        $Live = ($Raw -match '(?m)^\s*#\s*TmTest-Tag:\s*Live\s*$')
         $Slug = ($F.BaseName -replace '\.Tests$', '').ToLowerInvariant()
         $List.Add(@{
             Key      = $(if ($i -lt $Pool.Count) { $Pool[$i] } else { '-' })
