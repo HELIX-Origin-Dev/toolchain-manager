@@ -26,7 +26,7 @@ jobs:
 
       - name: Verify every catalog toolchain resolves cleanly across supported modes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
           . ".\src\event\progress.ps1"
