@@ -314,6 +314,21 @@ function Resolve-PythonInstallerRelease {
     $VerStr    = [string]$Match.'sort-version'
     $AssetName = "python-$VerStr-$ExeArch.exe"
     $Url       = "https://www.python.org/ftp/python/$VerStr/$AssetName"
+    $Hash      = ""
+    try {
+        $Spdx = Invoke-RestMethod -Uri "$Url.spdx.json" -Headers (Get-PtmHttpHeaders) -TimeoutSec 20 -ErrorAction Stop
+        if ($Spdx -and $Spdx.packages) {
+            foreach ($Pkg in @($Spdx.packages)) {
+                $LocMatch = ($Pkg.downloadLocation -ieq $Url) -or ($Pkg.name -ieq 'CPython')
+                if (-not $LocMatch -or -not $Pkg.checksums) { continue }
+                $ShaEntry = @($Pkg.checksums) | Where-Object { $_.algorithm -ieq 'SHA256' -and $_.checksumValue } | Select-Object -First 1
+                if ($ShaEntry) {
+                    $Hash = ([string]$ShaEntry.checksumValue).Trim().ToLowerInvariant()
+                    break
+                }
+            }
+        }
+    } catch {}
 
     return (New-SilentInstallerReleaseResult `
         -Version $VerStr `
@@ -321,7 +336,8 @@ function Resolve-PythonInstallerRelease {
         -DownloadUrl $Url `
         -SilentArgs '/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1 Include_test=0 TargetDir="{install_dir}"' `
         -InstallerKind "EXE" `
-        -ExpectedHash "" `
+        -ExpectedHash $Hash `
+        -ExpectedHashAlgorithm $(if ($Hash) { "SHA256" } else { "" }) `
         -Arch $NormArch `
         -RequiresAdmin $false)
 }
