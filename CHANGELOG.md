@@ -7,23 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+### Added
+
+- **Universal Host-to-Portable Migration & Deduplication (`src\core\migration.ps1`):** Added `--migrate <id>`, `--dedupe`, and interactive TUI `[0] Migrate & Dedupe` to migrate existing host installations into clean Portable installs and remove duplicate installs safely.
+- **Format-Aware Config Merging & Path Repair:** Expanded `Get-HostConfigMigrationRules` across 15+ additional toolchains (plus `ruby` and `bun` package capture), added `Merge-MigratedConfigFile` (`JSON`/`JSONC`, `INI`/`TOML`, `XML`, `KV`, `YAML`), `Set-MigratedToolchainRequiredFields`, moved sibling executable/folder path repair, and `Protect-PortableSshPrivateKeys` NTFS ACL lockdown for migrated SSH private keys.
+- **`SHA3-256` & Python SPDX Checksum Verification:** Added `SHA3-256` verification (`Get-FileSha3_256`, `Test-FileChecksum -Algorithm`) alongside `SHA-256`/`SHA-512`, wired Python Standard `.spdx.json` `SHA-256` verification (`Resolve-PythonSpdxSha256`), and added official upstream checksums for SQLite CLI tools (`SHA3-256` from CSV), PostgreSQL EDB EXE/ZIP sidecars (`SHA-256`), and MongoDB MSI sidecars (`SHA-256`), plus an explicit `--skip-verify` opt-out flag.
+- **Repository Automation Workflows:** Added PR labeler/automation, issue triage, and stale workflows under `.github\workflows\`.
+
 ### Changed
 
 - Hardened catalog loading in `src\core\catalog.ps1` (`-Strict` validation rejecting malformed packs plus duplicate category/toolchain ID detection) and extended architecture guards across `src\core\resolvers.ps1` so unsupported `arm64`/`x86` requests fail explicitly instead of silently falling back to `x64` assets.
-- Upgraded MSI/EXE/ZIP discovery and verification in `src\core\discovery.ps1` and `src\core\lifecycle.ps1` with strict target directory safety (`Resolve-PtmSafeDirectoryPath`, `Assert-ManagedToolchainDestructiveTarget`), opt-in `Program Files` child payload cleanup, and interactive confirmation on CLI `--uninstall` (`--force` bypasses only the confirmation prompt).
-- Pinned GitHub Actions workflow actions to full commit SHAs across `.github\workflows\` and replaced brittle fixed file-count / release-stage assertions with content-verified checks.
+- Upgraded MSI/EXE/ZIP discovery and verification in `src\core\discovery.ps1` and `src\core\lifecycle.ps1` with strict target directory safety (`Resolve-PtmSafeDirectoryPath`, `Assert-ManagedToolchainDestructiveTarget` with sibling-container protection), opt-in `Program Files` child payload cleanup, and interactive confirmation on CLI `--uninstall` (`--force` bypasses only the confirmation prompt).
+- Pinned GitHub Actions workflow actions to full 40-character commit SHAs across `.github\workflows\`, switched `pr-automation.yml` to `pull_request` with a same-repo guard, updated `check-endpoints.yml` to prefer `PAT_TOKEN`, and replaced brittle fixed file-count / release-stage assertions with content-verified checks.
 
 ### Fixed
 
+- Resolved `BinSubDirs` parent installation roots (such as `VSCode\bin`) during multi-source discovery via `Resolve-ToolchainRootFromPathSegment` in `src\core\discovery.ps1`.
 - Resolved explicit PowerShell 7 (`pwsh.exe`) executables in `ToolchainManager.bat` and `tests\RunTests.bat` (supporting `$env:PWSH_EXE`, `PATH`, and standard installation paths cleanly).
 - Stripped unquoted inline `#` comments in `config\manager.ini` and structured `.ini` parsers (`src\core\config.ps1`) while preserving quoted values.
-- Aligned `docs\CNAME` with `book.toml` (`toolchain-manager.helix-origin.club`), documented `--verify-zip` and `--skip-verify` in `README.txt` and `docs\user\cli-reference.md`, and honored `-Tag` filtering and stable live-suite detection in `tests\Run-Tests.ps1` / `tests\helpers\TestHarness.ps1`.
+- Aligned `docs\CNAME` with `book.toml` (`toolchain-manager.helix-origin.club`), added Markdown `#heading-slug` anchor validation and CLI/README mode-badge sync checks, documented `--verify-zip` and `--skip-verify` in `README.txt` and `docs\user\cli-reference.md`, honored `-Tag` filtering and stable live-suite detection in `tests\Run-Tests.ps1` / `tests\helpers\TestHarness.ps1`, and fixed the `actions/deploy-pages` commit SHA in `.github\workflows\pages.yml`.
 
 ### Security
 
-- Enforced fail-closed checksum verification in `src\core\lifecycle.ps1` when `VerifyChecksum = true` (default) and an upstream release omits a supported checksum, with explicit `--skip-verify` opt-out.
-- Added `SHA3-256` support (`Get-FileSha3_256`, `Test-FileChecksum -Algorithm`) alongside `SHA-256`/`SHA-512` and wired official upstream checksums for SQLite CLI tools (`SHA3-256` from CSV), PostgreSQL EDB EXE/ZIP sidecars (`SHA-256`), and MongoDB MSI sidecars (`SHA-256`).
+- Enforced fail-closed checksum verification in `src\core\lifecycle.ps1` when `VerifyChecksum = true` (default) and an upstream release omits a supported checksum, requiring explicit `--skip-verify` opt-out.
 - Removed the hardcoded PostgreSQL installer password (`postgres`) in favor of `PTM_POSTGRES_SUPERUSER_PASSWORD` (expanded only at execution and redacted in logs and `--dry-run` previews).
+- Locked down NTFS permissions on migrated SSH private keys (`Protect-PortableSshPrivateKeys`) so OpenSSH accepts portable keys cleanly on non-system drives.
+
+### Breaking changes
+
+- Unattended Standard `postgresql` installs now require setting `PTM_POSTGRES_SUPERUSER_PASSWORD` in the environment; the previous hardcoded `postgres` default has been removed.
+- Downloads whose upstream vendor does not publish a supported checksum (`SHA-256`, `SHA-512`, or `SHA3-256`) now fail closed by default instead of proceeding with a warning (for example, `android-sdk` whose upstream manifest publishes only SHA-1); pass `--skip-verify` explicitly to override.
 
 ## [0.3.0] - 2026-12-03
 
@@ -89,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verified downloaded archives against official SHA-256 / SHA-512 upstream checksums and enforced Zip Slip directory-boundary checks during extraction.
 - Enforced exact directory-boundary matching on HKCU registry, User `PATH`, and User environment cleanup.
 
-[Unreleased]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/HELIX-Origin-Dev/toolchain-manager/releases/tag/v0.1.0
